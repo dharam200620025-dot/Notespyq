@@ -749,7 +749,7 @@ function UploadMaterialPage({ onUploadSuccess }) {
     </div>
   );
             }
-* ============================================================================
+/* ============================================================================
    4. ADMIN LOGIN & ADMIN APPROVAL DESK (CONNECTED TO SUPABASE AUTH & DB)
    ============================================================================ */
 function AdminDashboardSection({ session, onMaterialsChanged }) {
