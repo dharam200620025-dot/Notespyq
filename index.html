@@ -6,7 +6,28 @@
     <title>NotesPYQ — The Student Notebook</title>
   </head>
   <body>
+    <div id="global-err" style="display:none;position:fixed;inset:0;z-index:99999;background:#FDFBF2;color:#DC2626;padding:20px;font-family:monospace;overflow:auto;">
+      <h2 style="font-weight:bold;margin-bottom:8px;">Exact Error Pakda Gaya:</h2>
+      <pre id="global-err-text" style="white-space:pre-wrap;font-size:13px;"></pre>
+    </div>
+    <script>
+      function showGlobalErr(msg) {
+        var box = document.getElementById('global-err');
+        var txt = document.getElementById('global-err-text');
+        if (box && txt) {
+          box.style.display = 'block';
+          txt.textContent += msg + '\n\n';
+        }
+      }
+      window.addEventListener('error', function (e) {
+        showGlobalErr('Error: ' + (e.error ? e.error.stack : e.message));
+      });
+      window.addEventListener('unhandledrejection', function (e) {
+        showGlobalErr('Promise Error: ' + (e.reason ? (e.reason.stack || e.reason) : 'Unknown'));
+      });
+    </script>
     <div id="root"></div>
     <script type="module" src="/src/main.jsx"></script>
   </body>
 </html>
+
