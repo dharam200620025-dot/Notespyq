@@ -4,30 +4,31 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>NotesPYQ — The Student Notebook</title>
+    <script src="https://cdn.jsdelivr.net/npm/eruda"></script>
+    <script>
+      try { if (window.eruda) eruda.init(); } catch (e) {}
+    </script>
   </head>
   <body>
-    <div id="global-err" style="display:none;position:fixed;inset:0;z-index:99999;background:#FDFBF2;color:#DC2626;padding:20px;font-family:monospace;overflow:auto;">
-      <h2 style="font-weight:bold;margin-bottom:8px;">Exact Error Pakda Gaya:</h2>
-      <pre id="global-err-text" style="white-space:pre-wrap;font-size:13px;"></pre>
+    <div id="boot-status" style="background:#111827;color:#FACC15;padding:10px;font-family:monospace;font-size:12px;white-space:pre-wrap;word-break:break-word;">
+      Step 1: HTML Loaded — JS file load ho rahi hai...
     </div>
     <script>
-      function showGlobalErr(msg) {
-        var box = document.getElementById('global-err');
-        var txt = document.getElementById('global-err-text');
-        if (box && txt) {
-          box.style.display = 'block';
-          txt.textContent += msg + '\n\n';
-        }
-      }
+      var st = document.getElementById('boot-status');
       window.addEventListener('error', function (e) {
-        showGlobalErr('Error: ' + (e.error ? e.error.stack : e.message));
-      });
+        st.style.background = '#DC2626';
+        st.style.color = '#FFFFFF';
+        st.textContent += '\nERROR: ' + (e.message || 'Script load failed');
+      }, true);
       window.addEventListener('unhandledrejection', function (e) {
-        showGlobalErr('Promise Error: ' + (e.reason ? (e.reason.stack || e.reason) : 'Unknown'));
+        st.style.background = '#DC2626';
+        st.style.color = '#FFFFFF';
+        st.textContent += '\nPROMISE ERROR: ' + (e.reason && e.reason.message ? e.reason.message : e.reason);
       });
     </script>
     <div id="root"></div>
     <script type="module" src="/src/main.jsx"></script>
   </body>
 </html>
+
 
