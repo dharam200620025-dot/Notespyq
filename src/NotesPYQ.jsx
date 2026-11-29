@@ -3,6 +3,7 @@ import { supabase, purgeStoredAuthTokens } from './supabaseClient';
 import MockTestSection from './MockTestSection';
 import VirtualOMRSheet from './VirtualOMRSheet';
 import OfficialLinksStrip from './OfficialLinksStrip';
+import StudyChatbot from './components/StudyChatbot';
 
 const MAX_FILE_SIZE = 10 * 1024 * 1024;
 const COOLDOWN_SECONDS = 60;
@@ -2141,6 +2142,7 @@ export default function NotesPYQ() {
         onShare={(item) => setShareItem(item)}
       />
       <ShareMaterialModal item={shareItem} onClose={() => setShareItem(null)} />
+      <StudyChatbot />
     </div>
   );
 }
