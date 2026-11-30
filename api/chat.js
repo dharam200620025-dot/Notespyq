@@ -1,25 +1,27 @@
-module.exports = async function handler(req, res) {
+export default async function handler(req, res) {
   if (req.method !== 'POST') {
     return res.status(405).json({ error: 'Method not allowed' });
   }
 
-  const apiKey = process.env.GEMINI_API_KEY;
+  const apiKey = (process.env.GEMINI_API_KEY || '').trim();
   if (!apiKey) {
     return res.status(500).json({ error: 'Vercel par GEMINI_API_KEY set nahi hai.' });
   }
 
   try {
     const body = typeof req.body === 'string' ? JSON.parse(req.body) : (req.body || {});
-    const messages = body.messages || [];
+    const messages = Array.isArray(body.messages) ? body.messages : [];
 
     const contents = messages.slice(-8).map(function (msg) {
       return {
         role: msg.role === 'user' ? 'user' : 'model',
-        parts: [{ text: msg.text }]
+        parts: [{ text: String(msg.text || '') }]
       };
     });
 
-    const url = 'https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=' + apiKey;
+    const url =
+      'https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=' +
+      encodeURIComponent(apiKey);
 
     const response = await fetch(url, {
       method: 'POST',
@@ -61,4 +63,5 @@ module.exports = async function handler(req, res) {
   } catch (error) {
     return res.status(500).json({ error: 'Server crash: ' + error.message });
   }
-};
+        }
+          
