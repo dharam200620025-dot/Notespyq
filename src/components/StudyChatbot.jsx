@@ -39,12 +39,20 @@ export default function StudyChatbot() {
         body: JSON.stringify({ messages: updatedMessages })
       });
 
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.error || 'Request failed');
+      const rawText = await res.text();
+      let data;
+      try {
+        data = JSON.parse(rawText);
+      } catch {
+        throw new Error('Server ne JSON ke bajay HTML bheja.');
+      }
+
+      if (!res.ok) {
+        throw new Error(data.error || `Server Error (${res.status})`);
+      }
 
       setMessages((prev) => [...prev, { role: 'model', text: data.reply }]);
-      
-        } catch (err) {
+    } catch (err) {
       setMessages((prev) => [
         ...prev,
         {
@@ -67,7 +75,6 @@ export default function StudyChatbot() {
         fontFamily: 'system-ui, -apple-system, sans-serif'
       }}
     >
-      {/* Chat Window */}
       {isOpen && (
         <div
           style={{
@@ -85,7 +92,6 @@ export default function StudyChatbot() {
             overflow: 'hidden'
           }}
         >
-          {/* Header */}
           <div
             style={{
               backgroundColor: '#1D4ED8',
@@ -117,7 +123,6 @@ export default function StudyChatbot() {
             </button>
           </div>
 
-          {/* Messages Area */}
           <div
             style={{
               flex: 1,
@@ -175,7 +180,6 @@ export default function StudyChatbot() {
             <div ref={chatEndRef} />
           </div>
 
-          {/* Quick Suggestion Chips */}
           {messages.length === 1 && (
             <div
               style={{
@@ -205,7 +209,6 @@ export default function StudyChatbot() {
             </div>
           )}
 
-          {/* Input Box */}
           <form
             onSubmit={(e) => {
               e.preventDefault();
@@ -258,7 +261,6 @@ export default function StudyChatbot() {
         </div>
       )}
 
-      {/* Floating Toggle Button */}
       <button
         onClick={() => setIsOpen(!isOpen)}
         style={{
@@ -281,5 +283,5 @@ export default function StudyChatbot() {
       </button>
     </div>
   );
-                           }
-            
+    }
+        
