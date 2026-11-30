@@ -1,3 +1,5 @@
+import AdminMockUploader from './components/AdminMockUploader';
+import TcsMockPlayer from './components/TcsMockPlayer';
 import React, { useState, useEffect, useRef, useMemo } from 'react';
 import { supabase, purgeStoredAuthTokens } from './supabaseClient';
 import MockTestSection from './MockTestSection';
@@ -1364,7 +1366,8 @@ function AdminDashboardSection({ session, idleSecondsLeft, onForceLogout, onMate
               {mtStatusMsg}
             </div>
           )}
-
+       <AdminMockUploader onTestCreated={fetchAdminMockTests} />
+        
           {/* Create New Mock Test Form */}
           <form
             onSubmit={handleCreateMockTest}
