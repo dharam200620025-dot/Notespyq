@@ -43,13 +43,16 @@ export default function StudyChatbot() {
       if (!res.ok) throw new Error(data.error || 'Request failed');
 
       setMessages((prev) => [...prev, { role: 'model', text: data.reply }]);
-    } catch (err) {
+        } catch (err) {
       setMessages((prev) => [
         ...prev,
         {
           role: 'model',
-          text: 'Network ya API key issue ki wajah se abhi reply nahi aa paya. Thodi der baad dubara poochein.'
+          text: `Asli Error: ${err.message}`
         }
+      ]);
+    }
+      
       ]);
     } finally {
       setIsLoading(false);
