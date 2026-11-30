@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import { supabase } from './supabaseClient';
 import { CBT_EXAMS, CBT_CATEGORIES } from './examData';
+import TcsMockPlayer from './components/TcsMockPlayer';
 
 const formatCountdown = (seconds) => {
   const safe = Math.max(0, seconds);
@@ -40,7 +41,8 @@ export default function MockTestSection({ onOpenVirtualOMR }) {
           .from('mock_tests')
           .select('*')
           .eq('is_active', true)
-          .eq('mode', 'CBT')
+          .in('mode', ['CBT', 'OMR']) 
+          
           .order('created_at', { ascending: false });
 
         if (!testErr && testRows && testRows.length > 0) {
@@ -68,7 +70,8 @@ export default function MockTestSection({ onOpenVirtualOMR }) {
                 category: cat,
                 exam_code: t.exam_code || 'CBT',
                 title: t.title,
-                mode: 'CBT',
+                mode: t.mode || 'CBT',
+              
                 total_questions: t.total_questions || (questionsByTest[t.id]?.length || 0),
                 duration_minutes: t.duration_minutes || 60,
                 positive_marks: Number(t.positive_marks ?? 1),
@@ -260,7 +263,9 @@ export default function MockTestSection({ onOpenVirtualOMR }) {
       return true;
     });
   }, [exams, selectedCategory, searchQuery]);
-
+  if (activeExam && !showInstructions && activeExam.isFromSupabase) {
+  return <TcsMockPlayer testId={activeExam.id} onExit={exitToCatalog} />;
+  }
   // 1. CBT EXAM CATALOG VIEW
   if (!activeExam) {
     return (
