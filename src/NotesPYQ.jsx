@@ -398,12 +398,11 @@ function PdfPreviewModal({ item, onClose, onShare }) {
 
         <div className="relative flex-1 bg-[#111827]/5">
           {safeUrl ? (
-            <iframe
-              src={`${item.file_url}#toolbar=1`}
-              title={item.title}
-              sandbox="allow-scripts allow-same-origin allow-downloads"
-              className="h-full w-full border-0"
-            />
+                   <iframe
+         src={`https://docs.google.com/gview?embedded=true&url=${encodeURIComponent(item.file_url)}`}
+         title={item.title}
+         className="h-full w-full border-0"
+       />
           ) : (
             <div className="flex h-full items-center justify-center p-6 text-center text-sm font-extrabold text-[#DC2626]">
               ⚠️ Security Warning: Blocked untrusted file URL.
