@@ -51,9 +51,6 @@ export default function StudyChatbot() {
           text: `Asli Error: ${err.message}`
         }
       ]);
-    }
-      
-      ]);
     } finally {
       setIsLoading(false);
     }
