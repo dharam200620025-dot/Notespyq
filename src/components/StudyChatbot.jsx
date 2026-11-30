@@ -43,6 +43,7 @@ export default function StudyChatbot() {
       if (!res.ok) throw new Error(data.error || 'Request failed');
 
       setMessages((prev) => [...prev, { role: 'model', text: data.reply }]);
+      
         } catch (err) {
       setMessages((prev) => [
         ...prev,
