@@ -1110,7 +1110,8 @@ function AdminDashboardSection({ session, idleSecondsLeft, onForceLogout, onMate
       if (nextFails >= MAX_LOGIN_ATTEMPTS) {
         setLockoutUntil(Date.now() + LOGIN_LOCKOUT_SEC * 1000);
       }
-      setAuthError('Access Denied: Yeh email authorized Admin list mein nahi hai.');
+            setAuthError('Access Denied: This email is not on the authorized Admin list.');
+      
       return;
     }
 
@@ -1125,10 +1126,11 @@ function AdminDashboardSection({ session, idleSecondsLeft, onForceLogout, onMate
       setFailedAttempts(nextFails);
       if (nextFails >= MAX_LOGIN_ATTEMPTS) {
         setLockoutUntil(Date.now() + LOGIN_LOCKOUT_SEC * 1000);
-        setAuthError(`Zyada galat attempts! Login ${LOGIN_LOCKOUT_SEC}s ke liye lock ho gaya hai.`);
+                setAuthError(`Too many failed attempts! Login is locked for ${LOGIN_LOCKOUT_SEC}s.`);
+        
       } else {
         setAuthError(
-          `${error.message} (${MAX_LOGIN_ATTEMPTS - nextFails} attempts bache hain)`
+          `${error.message} (${MAX_LOGIN_ATTEMPTS - nextFails} attempts remaining)`
         );
       }
     } else if (
@@ -1191,45 +1193,83 @@ function AdminDashboardSection({ session, idleSecondsLeft, onForceLogout, onMate
       setMtStatusMsg(`Error: ${error.message} (Check if mock_tests SQL table is created)`);
     } else {
       setMtTitle('');
-      setMtStatusMsg(`Mock Test "${data.title}" created! Ab neeche questions add karein.`);
+      setMtStatusMsg(`Mock Test "${data.title}"created! Add questions below.`);
       await fetchAdminMockTests();
       setSelectedTestId(data.id);
     }
   };
 
+    const loadAllMockTests = async () => {
+    try {
+      const res = await fetch('/api/mock-engine', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: 'list-tests' })
+      });
+      const data = await res.json();
+      if (Array.isArray(data?.tests)) {
+        setMockTestsList(data.tests);
+      }
+    } catch (_) {}
+  };
+
+  useEffect(() => {
+    if (adminSubTab === 'MOCKS') {
+      loadAllMockTests();
+    }
+  }, [adminSubTab]);
+
   const handleAddMockQuestion = async (e) => {
     e.preventDefault();
     setMtStatusMsg('');
     if (!selectedTestId || !qText.trim() || !qA.trim() || !qB.trim() || !qC.trim() || !qD.trim()) {
-      setMtStatusMsg('Please select a Mock Test and fill Question + all 4 options.');
+      setMtStatusMsg('Please select a Mock Test and fill in the question along with all 4 options.');
       return;
     }
-    const { error } = await supabase.from('mock_questions').insert([
-      {
-        test_id: selectedTestId,
-        section: sanitizeText(qSection, 60) || 'General',
-        question_text: sanitizeText(qText, 500),
-        option_a: sanitizeText(qA, 200),
-        option_b: sanitizeText(qB, 200),
-        option_c: sanitizeText(qC, 200),
-        option_d: sanitizeText(qD, 200),
-        correct_option: qCorrect,
-        explanation: sanitizeText(qExp, 300),
-      },
-    ]);
 
-    if (error) {
-      setMtStatusMsg(`Question Insert Error: ${error.message}`);
-    } else {
+    try {
+      const res = await fetch('/api/mock-engine', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          action: 'add-question',
+          testId: selectedTestId,
+          question: {
+            section: sanitizeText(qSection, 60) || 'General',
+            en: {
+              question: sanitizeText(qText, 800),
+              options: [
+                { id: 'A', text: sanitizeText(qA, 300) },
+                { id: 'B', text: sanitizeText(qB, 300) },
+                { id: 'C', text: sanitizeText(qC, 300) },
+                { id: 'D', text: sanitizeText(qD, 300) }
+              ],
+              solution: sanitizeText(qExp, 500)
+            },
+            correctOptionId: qCorrect
+          }
+        })
+      });
+
+      const data = await res.json();
+      if (!res.ok) {
+        setMtStatusMsg(`Error: ${data.error || 'Failed to add question.'}`);
+        return;
+      }
+
       setQText('');
       setQA('');
       setQB('');
       setQC('');
       setQD('');
       setQExp('');
-      setMtStatusMsg('Question added successfully to Mock Test!');
+      await loadAllMockTests();
+      setMtStatusMsg(`Question added successfully! Total questions in this test: ${data.totalQuestions}`);
+    } catch (err) {
+      setMtStatusMsg(`Network Error: ${err.message}`);
     }
   };
+  
 
   if (!session) {
     return (
@@ -1248,8 +1288,8 @@ function AdminDashboardSection({ session, idleSecondsLeft, onForceLogout, onMate
               Admin <span className="text-[#1D4ED8]">Login</span>
             </h2>
             <p className="mt-1 text-xs font-medium text-[#111827]/75">
-              Security ke liye browser refresh ya close karne par session automatically logout ho jata hai.
-            </p>
+              For security, your session automatically logs out when the browser is refreshed or closed.
+          </p>
           </div>
 
           {authError && (
@@ -1260,7 +1300,7 @@ function AdminDashboardSection({ session, idleSecondsLeft, onForceLogout, onMate
 
           {lockoutLeft > 0 && (
             <div className="mb-4 rounded-lg border-2 border-[#111827] bg-[#FDFBF2] p-3 text-xs font-black text-[#DC2626]">
-              ⏳ Security Lockout: {lockoutLeft}s baad dobara koshish karein.
+              ⏳ Security Lockout: {lockoutLeft}s please try again after.
             </div>
           )}
 
@@ -1366,7 +1406,7 @@ function AdminDashboardSection({ session, idleSecondsLeft, onForceLogout, onMate
               {mtStatusMsg}
             </div>
           )}
-       <AdminMockUploader onTestCreated={fetchAdminMockTests} />
+       <AdminMockUploader onTestCreated={loadAllMockTests} />
         
           {/* Create New Mock Test Form */}
           <form
