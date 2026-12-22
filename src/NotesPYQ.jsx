@@ -1115,6 +1115,7 @@ function AdminDashboardSection({ session, idleSecondsLeft, onForceLogout, onMate
 
   // Admin Mock Test Builder State
   const [mockTestsList, setMockTestsList] = useState([]);
+  const [mockApiError, setMockApiError] = useState('');
   const [mtCode, setMtCode] = useState('SSC CGL');
   const [mtTitle, setMtTitle] = useState('');
   const [mtMode, setMtMode] = useState('CBT');
@@ -1183,6 +1184,7 @@ function AdminDashboardSection({ session, idleSecondsLeft, onForceLogout, onMate
     } else {
       setAllMaterials([]);
       setMockTestsList([]);
+      setMockApiError('');
       setPreviewItem(null);
     }
   }, [session]);
@@ -1288,17 +1290,29 @@ function AdminDashboardSection({ session, idleSecondsLeft, onForceLogout, onMate
   };
 
   const loadAllMockTests = async () => {
+    setMockApiError('');
     try {
       const res = await fetch('/api/mock-engine', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ action: 'list-tests' }),
       });
-      const data = await res.json();
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        setMockApiError(
+          `Mock Engine API error (HTTP ${res.status}): ${data?.error || 'Could not load tests.'}`
+        );
+        return;
+      }
       if (Array.isArray(data?.tests)) {
         setMockTestsList(data.tests);
+        if (data.tests.length > 0) {
+          setSelectedTestId((prev) => prev || data.tests[0].id);
+        }
       }
-    } catch (_) {}
+    } catch (err) {
+      setMockApiError(`Mock Engine API unreachable: ${err.message}`);
+    }
   };
 
   useEffect(() => {
@@ -1488,11 +1502,18 @@ function AdminDashboardSection({ session, idleSecondsLeft, onForceLogout, onMate
 
       {adminSubTab === 'MOCKS' ? (
         <div className="space-y-6">
+          {mockApiError && (
+            <div className="rounded-lg border-2 border-[#DC2626] bg-[#FEF2F2] p-3 text-xs font-black text-[#DC2626]">
+              ⚠️ {mockApiError}
+            </div>
+          )}
+
           {mtStatusMsg && (
             <div className="rounded-lg border-2 border-[#1D4ED8] bg-white p-3 text-xs font-black text-[#1D4ED8]">
               {mtStatusMsg}
             </div>
           )}
+
           <AdminMockUploader onTestCreated={loadAllMockTests} />
 
           {/* Create New Mock Test Form */}
@@ -1536,7 +1557,7 @@ function AdminDashboardSection({ session, idleSecondsLeft, onForceLogout, onMate
                 className="rounded-lg border-2 border-[#111827] bg-[#FDFBF2] px-3 py-2 text-xs font-black"
               >
                 <option value="CBT">CBT</option>
-                <option value="OMR BASED">OMR BASED</option>
+                <option value="OMR">OMR BASED</option>
               </select>
               <input
                 type="number"
@@ -1594,7 +1615,7 @@ function AdminDashboardSection({ session, idleSecondsLeft, onForceLogout, onMate
                 <option value="">Select Created Mock Test...</option>
                 {mockTestsList.map((t) => (
                   <option key={t.id} value={t.id}>
-                    [{t.exam_code}] {t.title}
+                    [{t.exam_code || t.exam_name || 'EXAM'}] {t.title} ({t.total_questions ?? 0} Qs)
                   </option>
                 ))}
               </select>
@@ -2062,7 +2083,10 @@ export default function NotesPYQ() {
 
           {/* Main Tab Content */}
           {activeTab === 'CBT Mocks' ? (
-            <MockTestSection onOpenVirtualOMR={() => setActiveTab('Virtual OMR')} />
+            <div className="space-y-6">
+              <LiveMocksSection />
+              <MockTestSection onOpenVirtualOMR={() => setActiveTab('Virtual OMR')} />
+            </div>
           ) : activeTab === 'Virtual OMR' ? (
             <VirtualOMRSheet onOpenCBTMocks={() => setActiveTab('CBT Mocks')} />
           ) : activeTab === 'Upload' ? (
