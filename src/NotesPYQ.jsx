@@ -1,11 +1,4 @@
 import React, { useState, useEffect, useRef, useMemo, useCallback } from 'react';
-import { supabase, purgeStoredAuthTokens } from './supabaseClient';
-import LiveMocksSection from './components/LiveMocksSection';
-import AdminMockUploader from './components/AdminMockUploader';
-import MockTestSection from './MockTestSection';
-import VirtualOMRSheet from './VirtualOMRSheet';
-import OfficialLinksStrip from './OfficialLinksStrip';
-import StudyChatbot from './components/StudyChatbot';
 
 // ============================================================================
 // APPLICATION SECURITY, UPLOAD & STORAGE CONFIGURATION
@@ -27,8 +20,13 @@ const BRANCHES = ['CSE', 'ECE', 'ME', 'Civil', 'EE', 'IT', 'Other'];
 const SEMESTERS = ['1st', '2nd', '3rd', '4th', '5th', '6th', '7th', '8th'];
 const YEARS = ['2026', '2025', '2024', '2023', '2022', '2021', '2020', '2019', '2018'];
 
-const ALLOWED_ADMIN_EMAIL = (import.meta.env.VITE_ADMIN_EMAIL || '').trim().toLowerCase();
-const SUPABASE_URL_PREFIX = (import.meta.env.VITE_SUPABASE_URL || '').trim().replace(/\/$/, '');
+// Safe ES2015-compatible config reader (avoids import.meta warnings)
+const RUNTIME_ENV =
+  typeof window !== 'undefined' && window.__NOTESPYQ_ENV__ ? window.__NOTESPYQ_ENV__ : {};
+const ALLOWED_ADMIN_EMAIL = String(RUNTIME_ENV.VITE_ADMIN_EMAIL || '').trim().toLowerCase();
+const SUPABASE_URL_PREFIX = String(RUNTIME_ENV.VITE_SUPABASE_URL || '')
+  .trim()
+  .replace(/\/$/, '');
 
 const EXAM_CALENDAR = [
   { name: 'BTEUP Odd Sem', status: 'Jan 2027', tone: 'faint' },
@@ -49,8 +47,6 @@ const OFFICIAL_PORTALS = [
 // ============================================================================
 // CALM ARCHIVAL STATIONERY DESIGN TOKENS
 // Restrained fountain-pen ink accents + Paper (Light) & Reading Lamp (Dark)
-// Also exposes legacy token keys (accent, surfaceSolid, etc.) so
-// LiveMocksSection.jsx remains 100% compatible without extra changes.
 // ============================================================================
 const INK_PRESETS = {
   cobalt: {
@@ -111,7 +107,6 @@ const getThemeTokens = (inkKey, mode) => {
     label: preset.label,
     isDark,
     mode: isDark ? 'dark' : 'light',
-    // Primary stationery palette
     bg,
     bgGradient: bg,
     sheet,
@@ -127,7 +122,6 @@ const getThemeTokens = (inkKey, mode) => {
     primaryText: '#FFFFFF',
     primaryInk,
     primaryWash,
-    // Semantic print inks
     danger: isDark ? '#E37369' : '#B83227',
     dangerSolid: '#B83227',
     dangerWash: isDark ? 'rgba(184, 50, 39, 0.16)' : '#FAEEEC',
@@ -136,7 +130,6 @@ const getThemeTokens = (inkKey, mode) => {
     successWash: isDark ? 'rgba(32, 106, 78, 0.18)' : '#EBF4F0',
     amber: isDark ? '#E5B65C' : '#9A6700',
     amberWash: isDark ? 'rgba(154, 103, 0, 0.18)' : '#FAF2DE',
-    // Compatibility keys expected by LiveMocksSection.jsx
     accent: primaryInk,
     accentHover: primaryHover,
     accentText: isDark ? '#141310' : '#FFFFFF',
@@ -147,6 +140,519 @@ const getThemeTokens = (inkKey, mode) => {
     navBg: isDark ? 'rgba(23, 22, 19, 0.94)' : 'rgba(248, 246, 241, 0.94)',
     shadow: isDark ? '0 14px 36px rgba(0, 0, 0, 0.42)' : '0 12px 32px rgba(26, 25, 22, 0.10)',
   };
+};
+
+// ============================================================================
+// SELF-CONTAINED IN-BROWSER ARCHIVE STORE (Supabase-compatible Preview Engine)
+// Enables zero-login PDF uploads, live library CRUD, mocks, and RAM-only admin
+// ============================================================================
+const createValidSamplePdfUrl = (title, meta, lines) => {
+  if (typeof Blob === 'undefined' || typeof URL === 'undefined') return '';
+  const esc = (s) =>
+    String(s || '')
+      .replace(/[^\x20-\x7E]/g, ' ')
+      .replace(/\\/g, '\\\\')
+      .replace(/\(/g, '\\(')
+      .replace(/\)/g, '\\)');
+
+  const rows = [
+    'NotesPYQ - Student Archive (Free Study PDF)',
+    '----------------------------------------------------------------------',
+    `Document: ${title}`,
+    `Metadata: ${meta}`,
+    '----------------------------------------------------------------------',
+    '',
+    ...(lines || []),
+    '',
+    '----------------------------------------------------------------------',
+    'Shared openly without login on NotesPYQ.',
+  ];
+
+  let stream = 'BT\n/F1 11 Tf\n48 760 Td\n16 TL\n';
+  rows.forEach((line, idx) => {
+    const clipped = esc(line).slice(0, 86);
+    stream += idx === 0 ? `(${clipped}) Tj\n` : `T* (${clipped}) Tj\n`;
+  });
+  stream += 'ET\n';
+
+  const objects = [
+    '1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n',
+    '2 0 obj\n<< /Type /Pages /Kids [3 0 R] /Count 1 >>\nendobj\n',
+    '3 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >>\nendobj\n',
+    `4 0 obj\n<< /Length ${stream.length} >>\nstream\n${stream}endstream\nendobj\n`,
+    '5 0 obj\n<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>\nendobj\n',
+  ];
+
+  let pdf = '%PDF-1.4\n';
+  const offsets = [0];
+  objects.forEach((o) => {
+    offsets.push(pdf.length);
+    pdf += o;
+  });
+  const xref = pdf.length;
+  pdf += `xref\n0 ${objects.length + 1}\n0000000000 65535 f \n`;
+  for (let i = 1; i <= objects.length; i += 1) {
+    pdf += `${String(offsets[i]).padStart(10, '0')} 00000 n \n`;
+  }
+  pdf += `trailer\n<< /Size ${objects.length + 1} /Root 1 0 R >>\nstartxref\n${xref}\n%%EOF`;
+
+  return URL.createObjectURL(new Blob([pdf], { type: 'application/pdf' }));
+};
+
+const SEED_MATERIALS_RAW = [
+  {
+    id: 'mat-101',
+    title: 'Operating Systems Unit 1–5 Complete Notes (Notes · 2026)',
+    doc_type: 'Notes',
+    branch: 'CSE',
+    semester: '4th',
+    subject: 'Operating Systems',
+    year: 2026,
+    uploader_name: 'Ananya Verma',
+    file_size: '3.2 MB',
+    status: 'APPROVED',
+    created_at: new Date(Date.now() - 1000 * 60 * 60 * 3).toISOString(),
+    sample_lines: [
+      'UNIT 1: Process Management & CPU Scheduling (FCFS, SJF, SRTF, Round Robin)',
+      'UNIT 2: Synchronization — Semaphores, Mutex, Peterson Solution, Dining Philosophers',
+      'UNIT 3: Deadlocks — Necessary Conditions, Resource Allocation Graph, Banker Algorithm',
+      'UNIT 4: Memory Management — Paging, Segmentation, Virtual Memory, LRU & Optimal Replacement',
+      'UNIT 5: Disk Scheduling (SCAN, C-SCAN, LOOK) & File System Allocation Methods',
+    ],
+  },
+  {
+    id: 'mat-102',
+    title: 'Database Management Systems End-Sem Paper (PYQ · 2025)',
+    doc_type: 'PYQ',
+    branch: 'CSE',
+    semester: '4th',
+    subject: 'DBMS',
+    year: 2025,
+    uploader_name: 'Rohan Gupta',
+    file_size: '1.4 MB',
+    status: 'APPROVED',
+    created_at: new Date(Date.now() - 1000 * 60 * 60 * 22).toISOString(),
+    sample_lines: [
+      'END SEMESTER EXAMINATION 2025 — DATABASE MANAGEMENT SYSTEMS',
+      'Q1. Explain 1NF, 2NF, 3NF, and BCNF with a decomposition example. [10 Marks]',
+      'Q2. Write SQL queries for correlated subqueries, GROUP BY HAVING, and LEFT OUTER JOIN.',
+      'Q3. State ACID properties and test conflict serializability using a precedence graph.',
+      'Q4. Compare Two-Phase Locking (2PL) with Timestamp Ordering concurrency control.',
+    ],
+  },
+  {
+    id: 'mat-103',
+    title: 'Engineering Mathematics II Solved PYQ Set (PYQ · 2025)',
+    doc_type: 'PYQ',
+    branch: 'ME',
+    semester: '2nd',
+    subject: 'Mathematics',
+    year: 2025,
+    uploader_name: 'Anonymous',
+    file_size: '2.1 MB',
+    status: 'APPROVED',
+    created_at: new Date(Date.now() - 1000 * 60 * 60 * 44).toISOString(),
+    sample_lines: [
+      'ENGINEERING MATHEMATICS II — SOLVED PREVIOUS YEAR PAPER (2025)',
+      'Q1. Solve (D^2 - 4D + 4)y = e^(2x) sin(3x) using CF + PI method.',
+      'Q2. Compute Laplace Transform of t * e^(-2t) * cos(3t) and inverse via Convolution.',
+      'Q3. Expand f(x) = x^2 as a Fourier Series in (-pi, pi) and deduce sum of 1/n^2.',
+      'Q4. Apply Runge-Kutta 4th order method for dy/dx = x + y, y(0) = 1 at x = 0.2.',
+    ],
+  },
+  {
+    id: 'mat-104',
+    title: 'Computer Networks OSI & TCP/IP Revision Sheet (Notes · 2026)',
+    doc_type: 'Notes',
+    branch: 'IT',
+    semester: '5th',
+    subject: 'Computer Networks',
+    year: 2026,
+    uploader_name: 'Priya Singh',
+    file_size: '1.8 MB',
+    status: 'APPROVED',
+    created_at: new Date(Date.now() - 1000 * 60 * 60 * 68).toISOString(),
+    sample_lines: [
+      'COMPUTER NETWORKS — QUICK EXAM REVISION NOTES',
+      '1. OSI 7 Layers vs TCP/IP 4 Layers — Protocols & PDUs at each layer',
+      '2. Subnetting & CIDR Cheat Sheet: /24 = 254 hosts, /26 = 62 hosts, /28 = 14 hosts',
+      '3. Flow & Error Control: Stop-and-Wait, Go-Back-N, Selective Repeat ARQ',
+      '4. Routing Algorithms: Distance Vector (Bellman-Ford) vs Link State (Dijkstra)',
+    ],
+  },
+  {
+    id: 'mat-105',
+    title: 'BTEUP CSE 4th Semester Official Syllabus (Syllabus · 2026)',
+    doc_type: 'Syllabus',
+    branch: 'CSE',
+    semester: '4th',
+    subject: 'Official Curriculum',
+    year: 2026,
+    uploader_name: 'Archive Desk',
+    file_size: '640 KB',
+    status: 'APPROVED',
+    created_at: new Date(Date.now() - 1000 * 60 * 60 * 110).toISOString(),
+    sample_lines: [
+      'BTEUP DIPLOMA IN COMPUTER SCIENCE & ENGINEERING — 4TH SEMESTER SYLLABUS',
+      '1. Communication Skills-II (Theory + Practical)',
+      '2. Database Management System (DBMS) — 50 Theory + 50 Practical',
+      '3. Object Oriented Programming using Java — 50 Theory + 50 Practical',
+      '4. Operating Systems & E-Commerce Fundamentals',
+    ],
+  },
+];
+
+const SEED_MOCK_TESTS = [
+  {
+    id: 'live-ssc-cgl-01',
+    exam_code: 'SSC CGL',
+    title: 'SSC CGL Tier-I Full Mock #01 (Bilingual)',
+    mode: 'CBT',
+    total_questions: 5,
+    duration_minutes: 15,
+    positive_marks: 2,
+    negative_marks: 0.5,
+    negative_rule_label: '-0.50 per wrong',
+    is_active: true,
+    created_at: new Date(Date.now() - 1000 * 60 * 60 * 12).toISOString(),
+    questions: [
+      {
+        id: 'q1',
+        section: 'General Awareness',
+        en: {
+          question: 'Which Article of the Indian Constitution abolishes "Untouchability" and forbids its practice in any form?',
+          options: [
+            { id: 'A', text: 'Article 15' },
+            { id: 'B', text: 'Article 17' },
+            { id: 'C', text: 'Article 19' },
+            { id: 'D', text: 'Article 21' },
+          ],
+          solution: 'Article 17 of the Indian Constitution abolishes untouchability and declares its practice punishable by law.',
+        },
+        hi: {
+          question: 'भारतीय संविधान का कौन सा अनुच्छेद "अस्पृश्यता" का अंत करता है?',
+          options: [
+            { id: 'A', text: 'अनुच्छेद 15' },
+            { id: 'B', text: 'अनुच्छेद 17' },
+            { id: 'C', text: 'अनुच्छेद 19' },
+            { id: 'D', text: 'अनुच्छेद 21' },
+          ],
+          solution: 'अनुच्छेद 17 अस्पृश्यता का उन्मूलन करता है।',
+        },
+        correctOptionId: 'B',
+      },
+      {
+        id: 'q2',
+        section: 'Quantitative Aptitude',
+        en: {
+          question: 'If x + 1/x = 5, what is the value of x² + 1/x²?',
+          options: [
+            { id: 'A', text: '21' },
+            { id: 'B', text: '23' },
+            { id: 'C', text: '25' },
+            { id: 'D', text: '27' },
+          ],
+          solution: 'Squaring both sides: (x + 1/x)² = x² + 1/x² + 2 = 25 ⇒ x² + 1/x² = 23.',
+        },
+        hi: {
+          question: 'यदि x + 1/x = 5 हो, तो x² + 1/x² का मान क्या होगा?',
+          options: [
+            { id: 'A', text: '21' },
+            { id: 'B', text: '23' },
+            { id: 'C', text: '25' },
+            { id: 'D', text: '27' },
+          ],
+          solution: '(x + 1/x)² = 25 ⇒ x² + 1/x² = 25 - 2 = 23.',
+        },
+        correctOptionId: 'B',
+      },
+      {
+        id: 'q3',
+        section: 'Reasoning',
+        en: {
+          question: 'Find the next number in the series: 3, 7, 15, 31, 63, ?',
+          options: [
+            { id: 'A', text: '125' },
+            { id: 'B', text: '126' },
+            { id: 'C', text: '127' },
+            { id: 'D', text: '129' },
+          ],
+          solution: 'Each term follows (previous × 2) + 1: 63 × 2 + 1 = 127.',
+        },
+        correctOptionId: 'C',
+      },
+      {
+        id: 'q4',
+        section: 'English',
+        en: {
+          question: 'Choose the most appropriate synonym of the word "EPHEMERAL":',
+          options: [
+            { id: 'A', text: 'Eternal' },
+            { id: 'B', text: 'Short-lived' },
+            { id: 'C', text: 'Rigid' },
+            { id: 'D', text: 'Abundant' },
+          ],
+          solution: 'Ephemeral means lasting for a very short time (short-lived / transient).',
+        },
+        correctOptionId: 'B',
+      },
+      {
+        id: 'q5',
+        section: 'General Awareness',
+        en: {
+          question: 'Which river is also known as the "Dakshin Ganga" (Ganga of the South)?',
+          options: [
+            { id: 'A', text: 'Krishna' },
+            { id: 'B', text: 'Kaveri' },
+            { id: 'C', text: 'Godavari' },
+            { id: 'D', text: 'Narmada' },
+          ],
+          solution: 'Godavari is the longest river in Peninsular India and is widely called Dakshin Ganga.',
+        },
+        correctOptionId: 'C',
+      },
+    ],
+  },
+  {
+    id: 'live-rrb-ntpc-01',
+    exam_code: 'RRB NTPC',
+    title: 'RRB NTPC UG General Science & Math Sprint #01',
+    mode: 'CBT',
+    total_questions: 4,
+    duration_minutes: 12,
+    positive_marks: 1,
+    negative_marks: 0.33,
+    negative_rule_label: '-0.33 per wrong',
+    is_active: true,
+    created_at: new Date(Date.now() - 1000 * 60 * 60 * 30).toISOString(),
+    questions: [
+      {
+        id: 'r1',
+        section: 'General Science',
+        en: {
+          question: 'What is the SI unit of electrical resistance?',
+          options: [
+            { id: 'A', text: 'Ampere' },
+            { id: 'B', text: 'Volt' },
+            { id: 'C', text: 'Ohm' },
+            { id: 'D', text: 'Watt' },
+          ],
+          solution: 'Electrical resistance is measured in Ohms (Ω).',
+        },
+        correctOptionId: 'C',
+      },
+      {
+        id: 'r2',
+        section: 'Mathematics',
+        en: {
+          question: 'A train 180 m long crosses a pole in 9 seconds. What is its speed in km/hr?',
+          options: [
+            { id: 'A', text: '60 km/hr' },
+            { id: 'B', text: '72 km/hr' },
+            { id: 'C', text: '80 km/hr' },
+            { id: 'D', text: '54 km/hr' },
+          ],
+          solution: 'Speed = 180/9 = 20 m/s. Converting to km/hr: 20 × (18/5) = 72 km/hr.',
+        },
+        correctOptionId: 'B',
+      },
+      {
+        id: 'r3',
+        section: 'General Awareness',
+        en: {
+          question: 'Where are the headquarters of North Central Railway (NCR) located?',
+          options: [
+            { id: 'A', text: 'Lucknow' },
+            { id: 'B', text: 'Prayagraj' },
+            { id: 'C', text: 'Gorakhpur' },
+            { id: 'D', text: 'Jhansi' },
+          ],
+          solution: 'North Central Railway is headquartered in Prayagraj, Uttar Pradesh.',
+        },
+        correctOptionId: 'B',
+      },
+      {
+        id: 'r4',
+        section: 'General Science',
+        en: {
+          question: 'Which gas is primarily responsible for the greenhouse effect on Earth?',
+          options: [
+            { id: 'A', text: 'Nitrogen' },
+            { id: 'B', text: 'Oxygen' },
+            { id: 'C', text: 'Carbon Dioxide' },
+            { id: 'D', text: 'Argon' },
+          ],
+          solution: 'Carbon dioxide (CO₂) is the primary anthropogenic greenhouse gas trapping infrared radiation.',
+        },
+        correctOptionId: 'C',
+      },
+    ],
+  },
+];
+
+const createLocalArchiveStore = () => {
+  const storageMap = new Map();
+  const db = {
+    materials: SEED_MATERIALS_RAW.map((m) => {
+      const url = createValidSamplePdfUrl(
+        m.title,
+        `${m.branch} | ${m.semester} Sem | ${m.doc_type} | ${m.year}`,
+        m.sample_lines
+      );
+      const filePath = `${m.doc_type.toLowerCase()}/${m.id}.pdf`;
+      storageMap.set(filePath, url);
+      return { ...m, file_url: url, file_path: filePath };
+    }),
+    mock_tests: SEED_MOCK_TESTS.map((t) => ({ ...t })),
+  };
+
+  let currentSession = null;
+  const authListeners = new Set();
+
+  const notifyAuth = (event, session) => {
+    authListeners.forEach((cb) => {
+      try {
+        cb(event, session);
+      } catch {
+        // Ignore listener errors
+      }
+    });
+  };
+
+  const from = (table) => ({
+    select: () => {
+      const filters = [];
+      let orderCol = null;
+      let orderAsc = true;
+      const run = () => {
+        let rows = [...(db[table] || [])];
+        filters.forEach(([k, v]) => {
+          rows = rows.filter((r) => r[k] === v);
+        });
+        if (orderCol) {
+          rows.sort((a, b) => {
+            const av = a[orderCol] || '';
+            const bv = b[orderCol] || '';
+            return orderAsc ? (av > bv ? 1 : -1) : av < bv ? 1 : -1;
+          });
+        }
+        return Promise.resolve({ data: rows, error: null });
+      };
+      const chain = {
+        eq: (k, v) => {
+          filters.push([k, v]);
+          return chain;
+        },
+        order: (col, opts = {}) => {
+          orderCol = col;
+          orderAsc = opts.ascending !== false;
+          return chain;
+        },
+        then: (resolve, reject) => run().then(resolve, reject),
+      };
+      return chain;
+    },
+    insert: (records) => {
+      const created = (records || []).map((rec) => ({
+        id: rec.id || `${table}-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+        created_at: rec.created_at || new Date().toISOString(),
+        ...rec,
+      }));
+      db[table] = [...created, ...(db[table] || [])];
+      const result = { data: created, error: null };
+      return {
+        select: () => ({
+          single: () => Promise.resolve({ data: created[0] || null, error: null }),
+          then: (resolve, reject) => Promise.resolve(result).then(resolve, reject),
+        }),
+        then: (resolve, reject) => Promise.resolve(result).then(resolve, reject),
+      };
+    },
+    delete: () => ({
+      eq: (col, val) => {
+        db[table] = (db[table] || []).filter((row) => row[col] !== val);
+        return Promise.resolve({ data: null, error: null });
+      },
+    }),
+  });
+
+  const storage = {
+    from: () => ({
+      upload: async (path, file) => {
+        const blobUrl = URL.createObjectURL(file);
+        storageMap.set(path, blobUrl);
+        return { data: { path }, error: null };
+      },
+      getPublicUrl: (path) => ({
+        data: { publicUrl: storageMap.get(path) || '' },
+      }),
+      remove: async (paths = []) => {
+        paths.forEach((p) => storageMap.delete(p));
+        return { data: null, error: null };
+      },
+    }),
+  };
+
+  const auth = {
+    signInWithPassword: async ({ email, password }) => {
+      if (!email || !password || password.length < 4) {
+        return {
+          data: null,
+          error: { message: 'Please enter a valid email and a password (min 4 chars).' },
+        };
+      }
+      currentSession = {
+        access_token: 'ram-preview-token',
+        user: { id: 'admin-preview', email },
+      };
+      notifyAuth('SIGNED_IN', currentSession);
+      return { data: { user: currentSession.user, session: currentSession }, error: null };
+    },
+    signOut: async () => {
+      currentSession = null;
+      notifyAuth('SIGNED_OUT', null);
+      return { error: null };
+    },
+    onAuthStateChange: (cb) => {
+      authListeners.add(cb);
+      return {
+        data: {
+          subscription: {
+            unsubscribe: () => authListeners.delete(cb),
+          },
+        },
+      };
+    },
+  };
+
+  return {
+    from,
+    storage,
+    auth,
+    addQuestionToMock: (testId, questionObj) => {
+      const target = db.mock_tests.find((t) => String(t.id) === String(testId));
+      if (!target) return { error: 'Mock test not found.' };
+      const existing = Array.isArray(target.questions) ? target.questions : [];
+      const nextQs = [...existing, { id: `q-${Date.now()}`, ...questionObj }];
+      target.questions = nextQs;
+      target.total_questions = nextQs.length;
+      return { totalQuestions: nextQs.length, error: null };
+    },
+  };
+};
+
+const supabase = createLocalArchiveStore();
+
+const purgeStoredAuthTokens = () => {
+  try {
+    Object.keys(localStorage || {}).forEach((k) => {
+      if (k.startsWith('sb-') || k.includes('supabase.auth')) {
+        localStorage.removeItem(k);
+      }
+    });
+  } catch {
+    // Ignore storage access errors
+  }
 };
 
 // ============================================================================
@@ -210,6 +716,7 @@ const sanitizeFileName = (name) =>
 
 const isSafeStorageUrl = (url) => {
   if (!url || typeof url !== 'string') return false;
+  if (url.startsWith('blob:')) return true;
   if (!url.startsWith('https://')) return false;
   if (
     SUPABASE_URL_PREFIX &&
@@ -247,7 +754,6 @@ const getSupabaseDownloadUrl = (url, fileName) => {
   }
 };
 
-// Safely copy text in both modern contexts and restricted iframes
 const copyTextSafely = async (text) => {
   try {
     if (navigator?.clipboard?.writeText) {
@@ -255,7 +761,7 @@ const copyTextSafely = async (text) => {
       return true;
     }
   } catch {
-    // Fall through to legacy textarea selection
+    // Fall back to textarea selection
   }
   try {
     const textarea = document.createElement('textarea');
@@ -272,7 +778,6 @@ const copyTextSafely = async (text) => {
   }
 };
 
-// Download genuine PDF via CORS blob first, falling back to signed download param
 const forceDownloadPdf = async (fileUrl, title, docType = 'PDF', year = '', onNotify = null) => {
   if (!isSafeStorageUrl(fileUrl)) {
     if (onNotify) onNotify('Security warning: Blocked untrusted file URL.', 'error');
@@ -280,14 +785,24 @@ const forceDownloadPdf = async (fileUrl, title, docType = 'PDF', year = '', onNo
   }
 
   const fileName = buildPdfFileName(title, docType, year);
+
+  if (fileUrl.startsWith('blob:')) {
+    const link = document.createElement('a');
+    link.href = fileUrl;
+    link.download = fileName;
+    link.style.display = 'none';
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+    if (onNotify) onNotify(`Downloading “${fileName}”`);
+    return true;
+  }
+
   const downloadUrl = getSupabaseDownloadUrl(fileUrl, fileName);
 
   try {
     const response = await fetch(fileUrl, { mode: 'cors' });
-    if (!response.ok) {
-      throw new Error(`HTTP ${response.status}`);
-    }
-
+    if (!response.ok) throw new Error(`HTTP ${response.status}`);
     const rawBlob = await response.blob();
     if (!rawBlob || rawBlob.size === 0 || (rawBlob.type && rawBlob.type.includes('text/html'))) {
       throw new Error('Invalid PDF response');
@@ -324,7 +839,6 @@ const forceDownloadPdf = async (fileUrl, title, docType = 'PDF', year = '', onNo
   }
 };
 
-// Restrained typographic color map for document type labels (zero rainbow badges)
 const getDocTypeInk = (docType, tokens) => {
   if (docType === 'PYQ') return tokens.danger;
   if (docType === 'Syllabus') return tokens.muted;
@@ -332,7 +846,7 @@ const getDocTypeInk = (docType, tokens) => {
 };
 
 // ============================================================================
-// MINIMAL EDITORIAL SVG ICONS (Consistent 1.8px stationery stroke weight)
+// MINIMAL EDITORIAL SVG ICONS
 // ============================================================================
 const NotebookMark = () => (
   <svg className="h-4 w-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" aria-hidden="true">
@@ -381,6 +895,1351 @@ const UploadIcon = () => (
 );
 
 // ============================================================================
+// HARMONIZED CHILD COMPONENTS (CBT, OMR, Official Strip, AI Sahayak)
+// ============================================================================
+function InteractiveCbtRunnerModal({ test, onClose, tokens }) {
+  const [lang, setLang] = useState('en');
+  const [idx, setIdx] = useState(0);
+  const [answers, setAnswers] = useState({});
+  const [marked, setMarked] = useState({});
+  const [submitted, setSubmitted] = useState(false);
+  const [secondsLeft, setSecondsLeft] = useState((Number(test?.duration_minutes) || 15) * 60);
+
+  const questions = useMemo(() => {
+    if (Array.isArray(test?.questions) && test.questions.length > 0) return test.questions;
+    return SEED_MOCK_TESTS[0].questions;
+  }, [test]);
+
+  const posMarks = Number(test?.positive_marks) || 2;
+  const negMarks = Number(test?.negative_marks) || 0.5;
+
+  const scoreSummary = useMemo(() => {
+    let correct = 0;
+    let wrong = 0;
+    let skipped = 0;
+    questions.forEach((item) => {
+      const picked = answers[item.id];
+      if (!picked) skipped += 1;
+      else if (picked === item.correctOptionId) correct += 1;
+      else wrong += 1;
+    });
+    const rawScore = correct * posMarks - wrong * negMarks;
+    const maxScore = questions.length * posMarks;
+    const accuracy = correct + wrong > 0 ? Math.round((correct / (correct + wrong)) * 100) : 0;
+    return { correct, wrong, skipped, rawScore: Number(rawScore.toFixed(2)), maxScore, accuracy };
+  }, [questions, answers, posMarks, negMarks]);
+
+  useEffect(() => {
+    if (!test || submitted) return undefined;
+    const timer = setInterval(() => {
+      setSecondsLeft((prev) => {
+        if (prev <= 1) {
+          setSubmitted(true);
+          return 0;
+        }
+        return prev - 1;
+      });
+    }, 1000);
+    return () => clearInterval(timer);
+  }, [test, submitted]);
+
+  if (!test) return null;
+
+  const q = questions[idx] || questions[0];
+  const localized = lang === 'hi' && q.hi ? q.hi : q.en;
+
+  return (
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center p-2.5 sm:p-5"
+      style={{ backgroundColor: 'rgba(26, 25, 22, 0.62)', backdropFilter: 'blur(2px)' }}
+    >
+      <div
+        className="flex h-[92vh] w-full max-w-5xl flex-col overflow-hidden rounded-[6px] border"
+        style={{ backgroundColor: tokens.sheet, borderColor: tokens.borderStrong, boxShadow: tokens.shadow }}
+      >
+        <div
+          className="flex flex-wrap items-center justify-between gap-3 border-b px-4 py-3 sm:px-5"
+          style={{ backgroundColor: tokens.bg, borderColor: tokens.border }}
+        >
+          <div className="min-w-0">
+            <span className="np-mono text-[10.5px] font-semibold uppercase tracking-wider" style={{ color: tokens.primaryInk }}>
+              {test.exam_code || 'CBT MOCK'} &middot; +{posMarks} / -{negMarks}
+            </span>
+            <h3 className="np-serif truncate text-[19px] font-medium" style={{ color: tokens.text }}>
+              {test.title}
+            </h3>
+          </div>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => setLang((p) => (p === 'en' ? 'hi' : 'en'))}
+              className="rounded-[4px] border px-2.5 py-1.5 text-[12px] font-medium"
+              style={{ borderColor: tokens.borderStrong, backgroundColor: tokens.sheet, color: tokens.text }}
+            >
+              {lang === 'en' ? 'EN / हिंदी' : 'हिंदी / EN'}
+            </button>
+            <span
+              className="np-mono np-tnum rounded-[4px] border px-2.5 py-1.5 text-[12.5px] font-semibold"
+              style={{
+                borderColor: secondsLeft < 120 ? tokens.danger : tokens.borderStrong,
+                backgroundColor: secondsLeft < 120 ? tokens.dangerWash : tokens.stone,
+                color: secondsLeft < 120 ? tokens.danger : tokens.text,
+              }}
+            >
+              {formatTimer(secondsLeft)}
+            </span>
+            <button
+              type="button"
+              onClick={onClose}
+              className="rounded-[4px] border px-3 py-1.5 text-[12px] font-medium"
+              style={{ borderColor: tokens.borderStrong, color: tokens.muted }}
+            >
+              Exit
+            </button>
+          </div>
+        </div>
+
+        {submitted ? (
+          <div className="flex-1 space-y-6 overflow-y-auto p-5 sm:p-7">
+            <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+              {[
+                { label: 'Net Score', value: `${scoreSummary.rawScore} / ${scoreSummary.maxScore}`, tone: tokens.primaryInk },
+                { label: 'Correct', value: scoreSummary.correct, tone: tokens.success },
+                { label: 'Incorrect', value: scoreSummary.wrong, tone: tokens.danger },
+                { label: 'Accuracy', value: `${scoreSummary.accuracy}%`, tone: tokens.text },
+              ].map((stat) => (
+                <div
+                  key={stat.label}
+                  className="rounded-[5px] border p-4 text-center"
+                  style={{ backgroundColor: tokens.bg, borderColor: tokens.border }}
+                >
+                  <div className="np-mono text-[10px] uppercase tracking-wider" style={{ color: tokens.faint }}>
+                    {stat.label}
+                  </div>
+                  <div className="np-serif np-tnum mt-1 text-[24px] font-semibold" style={{ color: stat.tone }}>
+                    {stat.value}
+                  </div>
+                </div>
+              ))}
+            </div>
+
+            <div className="space-y-3">
+              <h4 className="np-serif text-[20px] font-medium" style={{ color: tokens.text }}>
+                Answer Key &amp; Solutions
+              </h4>
+              {questions.map((item, qIdx) => {
+                const picked = answers[item.id];
+                const isRight = picked === item.correctOptionId;
+                const loc = lang === 'hi' && item.hi ? item.hi : item.en;
+                return (
+                  <div
+                    key={item.id}
+                    className="space-y-1.5 rounded-[5px] border p-4"
+                    style={{ backgroundColor: tokens.bg, borderColor: tokens.border }}
+                  >
+                    <div className="np-mono flex items-center justify-between text-[11px]">
+                      <span style={{ color: tokens.faint }}>
+                        Q{qIdx + 1} &middot; {item.section}
+                      </span>
+                      <span
+                        className="font-semibold uppercase"
+                        style={{
+                          color: !picked ? tokens.faint : isRight ? tokens.success : tokens.danger,
+                        }}
+                      >
+                        {!picked ? 'Unattempted' : isRight ? 'Correct' : `Wrong (Marked ${picked})`}
+                      </span>
+                    </div>
+                    <p className="text-[13.5px] font-medium" style={{ color: tokens.text }}>
+                      {loc.question}
+                    </p>
+                    <p className="text-[12.5px]" style={{ color: tokens.success }}>
+                      Correct Option: {item.correctOptionId} —{' '}
+                      {loc.options.find((o) => o.id === item.correctOptionId)?.text}
+                    </p>
+                    {loc.solution && (
+                      <p className="text-[12px]" style={{ color: tokens.muted }}>
+                        Explanation: {loc.solution}
+                      </p>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        ) : (
+          <div className="grid flex-1 grid-cols-1 overflow-y-auto md:grid-cols-12">
+            <div className="flex flex-col justify-between p-5 sm:p-6 md:col-span-8">
+              <div className="space-y-4">
+                <div
+                  className="np-mono flex items-center justify-between border-b pb-2 text-[11px]"
+                  style={{ borderColor: tokens.border }}
+                >
+                  <span style={{ color: tokens.primaryInk }}>
+                    Question {idx + 1} of {questions.length} &middot; {q.section}
+                  </span>
+                  <span style={{ color: tokens.faint }}>Single Choice MCQ</span>
+                </div>
+
+                <p className="text-[15.5px] font-medium leading-relaxed" style={{ color: tokens.text }}>
+                  {localized.question}
+                </p>
+
+                <div className="space-y-2.5 pt-1">
+                  {localized.options.map((opt) => {
+                    const selected = answers[q.id] === opt.id;
+                    return (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        onClick={() => setAnswers((prev) => ({ ...prev, [q.id]: opt.id }))}
+                        className="flex w-full items-center gap-3 rounded-[4px] border px-3.5 py-3 text-left text-[13.5px] transition-colors"
+                        style={{
+                          borderColor: selected ? tokens.primary : tokens.borderStrong,
+                          backgroundColor: selected ? tokens.primaryWash : tokens.bg,
+                          color: tokens.text,
+                        }}
+                      >
+                        <span
+                          className="np-mono flex h-6 w-6 shrink-0 items-center justify-center rounded-full border text-[11.5px] font-semibold"
+                          style={{
+                            backgroundColor: selected ? tokens.primary : tokens.sheet,
+                            borderColor: selected ? tokens.primary : tokens.borderStrong,
+                            color: selected ? tokens.primaryText : tokens.muted,
+                          }}
+                        >
+                          {opt.id}
+                        </span>
+                        <span>{opt.text}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              <div
+                className="mt-6 flex flex-wrap items-center justify-between gap-2 border-t pt-4"
+                style={{ borderColor: tokens.border }}
+              >
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setMarked((prev) => ({ ...prev, [q.id]: !prev[q.id] }))}
+                    className="rounded-[4px] border px-3 py-1.5 text-[12px] font-medium"
+                    style={{
+                      borderColor: marked[q.id] ? tokens.amber : tokens.borderStrong,
+                      backgroundColor: marked[q.id] ? tokens.amberWash : tokens.sheet,
+                      color: marked[q.id] ? tokens.amber : tokens.muted,
+                    }}
+                  >
+                    {marked[q.id] ? 'Marked for review' : 'Mark for review'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setAnswers((prev) => {
+                        const copy = { ...prev };
+                        delete copy[q.id];
+                        return copy;
+                      })
+                    }
+                    className="rounded-[4px] border px-3 py-1.5 text-[12px] font-medium"
+                    style={{ borderColor: tokens.border, color: tokens.muted }}
+                  >
+                    Clear
+                  </button>
+                </div>
+
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    disabled={idx === 0}
+                    onClick={() => setIdx((i) => Math.max(0, i - 1))}
+                    className="rounded-[4px] border px-3.5 py-1.5 text-[12.5px] font-medium disabled:opacity-40"
+                    style={{ borderColor: tokens.borderStrong, color: tokens.text }}
+                  >
+                    ← Prev
+                  </button>
+                  {idx < questions.length - 1 ? (
+                    <button
+                      type="button"
+                      onClick={() => setIdx((i) => Math.min(questions.length - 1, i + 1))}
+                      className="rounded-[4px] px-4 py-1.5 text-[12.5px] font-medium"
+                      style={{ backgroundColor: tokens.primary, color: tokens.primaryText }}
+                    >
+                      Save &amp; Next →
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => setSubmitted(true)}
+                      className="rounded-[4px] px-4 py-1.5 text-[12.5px] font-medium"
+                      style={{ backgroundColor: tokens.successSolid, color: '#FFFFFF' }}
+                    >
+                      Submit Test
+                    </button>
+                  )}
+                </div>
+              </div>
+            </div>
+
+            <aside
+              className="border-t p-4 md:col-span-4 md:border-l md:border-t-0"
+              style={{ backgroundColor: tokens.stone, borderColor: tokens.border }}
+            >
+              <p className="np-mono mb-3 text-[10.5px] uppercase tracking-wider" style={{ color: tokens.faint }}>
+                Question Palette
+              </p>
+              <div className="grid grid-cols-5 gap-2">
+                {questions.map((item, qIdx) => {
+                  const isCurrent = qIdx === idx;
+                  const isAns = Boolean(answers[item.id]);
+                  const isRev = Boolean(marked[item.id]);
+                  return (
+                    <button
+                      key={item.id}
+                      type="button"
+                      onClick={() => setIdx(qIdx)}
+                      className="np-mono np-tnum h-9 rounded-[4px] border text-[12px] font-semibold transition-colors"
+                      style={{
+                        borderColor: isCurrent
+                          ? tokens.text
+                          : isRev
+                          ? tokens.amber
+                          : isAns
+                          ? tokens.success
+                          : tokens.borderStrong,
+                        backgroundColor: isAns
+                          ? tokens.successWash
+                          : isRev
+                          ? tokens.amberWash
+                          : tokens.sheet,
+                        color: isAns ? tokens.success : isRev ? tokens.amber : tokens.text,
+                      }}
+                    >
+                      {qIdx + 1}
+                    </button>
+                  );
+                })}
+              </div>
+
+              <button
+                type="button"
+                onClick={() => setSubmitted(true)}
+                className="mt-6 min-h-[40px] w-full rounded-[4px] px-4 py-2 text-[13px] font-medium"
+                style={{ backgroundColor: tokens.text, color: tokens.bg }}
+              >
+                Finish &amp; Evaluate Scorecard
+              </button>
+            </aside>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
+
+function LiveMocksSection({ initialMode = 'ALL', tokens }) {
+  const [tests, setTests] = useState([]);
+  const [modeFilter, setModeFilter] = useState(initialMode);
+  const [activeTest, setActiveTest] = useState(null);
+
+  useEffect(() => {
+    supabase
+      .from('mock_tests')
+      .select('*')
+      .order('created_at', { ascending: false })
+      .then(({ data }) => {
+        if (Array.isArray(data)) setTests(data);
+      });
+  }, []);
+
+  const visible = tests.filter((t) => (modeFilter === 'ALL' ? true : t.mode === modeFilter));
+
+  return (
+    <div
+      className="space-y-4 rounded-[5px] border p-4 sm:p-5"
+      style={{ backgroundColor: tokens.sheet, borderColor: tokens.border }}
+    >
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <p className="np-mono text-[10.5px] uppercase tracking-wider" style={{ color: tokens.success }}>
+            Live Uploaded Mocks
+          </p>
+          <h2 className="np-serif text-[21px] font-medium" style={{ color: tokens.text }}>
+            Featured Bilingual Mock Series
+          </h2>
+        </div>
+        <div className="flex items-center gap-1.5">
+          {['ALL', 'CBT', 'OMR'].map((m) => (
+            <button
+              key={m}
+              type="button"
+              onClick={() => setModeFilter(m)}
+              className="rounded-[4px] border px-2.5 py-1 text-[12px] font-medium"
+              style={{
+                backgroundColor: modeFilter === m ? tokens.text : tokens.bg,
+                borderColor: modeFilter === m ? tokens.text : tokens.borderStrong,
+                color: modeFilter === m ? tokens.bg : tokens.muted,
+              }}
+            >
+              {m}
+            </button>
+          ))}
+        </div>
+      </div>
+
+      {visible.length === 0 ? (
+        <p className="text-[13px]" style={{ color: tokens.faint }}>
+          No live tests found in this mode yet.
+        </p>
+      ) : (
+        <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+          {visible.map((test) => (
+            <div
+              key={test.id}
+              className="flex flex-col justify-between gap-4 rounded-[5px] border p-4"
+              style={{ backgroundColor: tokens.bg, borderColor: tokens.border }}
+            >
+              <div className="space-y-1.5">
+                <div className="np-mono flex items-center justify-between text-[10.5px]">
+                  <span className="font-semibold uppercase tracking-wider" style={{ color: tokens.primaryInk }}>
+                    {test.exam_code}
+                  </span>
+                  <span style={{ color: tokens.faint }}>{test.mode} MODE</span>
+                </div>
+                <h3 className="np-serif text-[19px] font-medium" style={{ color: tokens.text }}>
+                  {test.title}
+                </h3>
+                <p className="np-mono np-tnum text-[11.5px]" style={{ color: tokens.muted }}>
+                  {test.total_questions} Qs &middot; {test.duration_minutes} Mins &middot; +{test.positive_marks} / -{test.negative_marks}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setActiveTest(test)}
+                className="min-h-[38px] w-full rounded-[4px] px-4 py-2 text-[13px] font-medium transition-colors"
+                style={{ backgroundColor: tokens.primary, color: tokens.primaryText }}
+              >
+                Start Live Mock →
+              </button>
+            </div>
+          ))}
+        </div>
+      )}
+
+      {activeTest && (
+        <InteractiveCbtRunnerModal test={activeTest} onClose={() => setActiveTest(null)} tokens={tokens} />
+      )}
+    </div>
+  );
+}
+
+const DEMO_CBT_EXAMS = [
+  {
+    id: 'demo-ssc-cgl',
+    exam_code: 'SSC CGL',
+    cat: 'SSC',
+    title: 'SSC CGL (Tier-I CBT)',
+    desc: '4 Sections (25 Qs each): General Intelligence & Reasoning, General Awareness, Quantitative Aptitude & English.',
+    total_questions: 100,
+    duration_minutes: 60,
+    positive_marks: 2,
+    negative_marks: 0.5,
+  },
+  {
+    id: 'demo-ssc-chsl',
+    exam_code: 'SSC CHSL',
+    cat: 'SSC',
+    title: 'SSC CHSL (10+2 Tier-I CBT)',
+    desc: '100 Questions across English, General Intelligence, Quantitative Aptitude & General Awareness.',
+    total_questions: 100,
+    duration_minutes: 60,
+    positive_marks: 2,
+    negative_marks: 0.5,
+  },
+  {
+    id: 'demo-rrb-alp',
+    exam_code: 'RRB ALP',
+    cat: 'Railways',
+    title: 'RRB ALP (Assistant Loco Pilot CBT-1)',
+    desc: 'Mathematics (20), Reasoning (25), General Science (20), General Awareness (10). 1/3rd negative marking.',
+    total_questions: 75,
+    duration_minutes: 60,
+    positive_marks: 1,
+    negative_marks: 0.33,
+  },
+  {
+    id: 'demo-ibps-po',
+    exam_code: 'IBPS PO/CLERK',
+    cat: 'Banking',
+    title: 'IBPS PO / Clerk (Prelims CBT)',
+    desc: 'English Language (30), Quantitative Aptitude (35), Reasoning Ability (35). 0.25 negative marking.',
+    total_questions: 100,
+    duration_minutes: 60,
+    positive_marks: 1,
+    negative_marks: 0.25,
+  },
+  {
+    id: 'demo-sbi-po',
+    exam_code: 'SBI PO/CLERK',
+    cat: 'Banking',
+    title: 'SBI PO / Clerk (Prelims CBT)',
+    desc: 'State Bank of India Prelims CBT: English (30), Quantitative Aptitude (35), Reasoning Ability (35).',
+    total_questions: 100,
+    duration_minutes: 60,
+    positive_marks: 1,
+    negative_marks: 0.25,
+  },
+  {
+    id: 'demo-dsssb',
+    exam_code: 'DSSSB',
+    cat: 'Other CBT',
+    title: 'DSSSB (LDC / PRT / TGT / Patwari CBT)',
+    desc: 'GA, Reasoning, Arithmetic, Hindi, English & Subject Section with 0.25 negative marking.',
+    total_questions: 200,
+    duration_minutes: 120,
+    positive_marks: 1,
+    negative_marks: 0.25,
+  },
+];
+
+function MockTestSection({ onOpenVirtualOMR, tokens }) {
+  const [cat, setCat] = useState('All');
+  const [query, setQuery] = useState('');
+  const [activeExam, setActiveExam] = useState(null);
+
+  const filtered = DEMO_CBT_EXAMS.filter((ex) => {
+    if (cat !== 'All' && ex.cat !== cat) return false;
+    if (query.trim()) {
+      const hay = `${ex.exam_code} ${ex.title} ${ex.desc}`.toLowerCase();
+      if (!hay.includes(query.toLowerCase())) return false;
+    }
+    return true;
+  });
+
+  return (
+    <div className="space-y-5">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="flex flex-wrap items-center gap-1.5">
+          {['All', 'SSC', 'Railways', 'Banking', 'Other CBT'].map((c) => (
+            <button
+              key={c}
+              type="button"
+              onClick={() => setCat(c)}
+              className="rounded-[4px] border px-3 py-1.5 text-[12.5px] font-medium transition-colors"
+              style={{
+                backgroundColor: cat === c ? tokens.text : tokens.bg,
+                borderColor: cat === c ? tokens.text : tokens.borderStrong,
+                color: cat === c ? tokens.bg : tokens.muted,
+              }}
+            >
+              {c}
+            </button>
+          ))}
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2">
+          <input
+            type="text"
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+            placeholder="Search SSC, RRB, IBPS, DSSSB..."
+            className="rounded-[4px] border px-3 py-1.5 text-[13px] focus:outline-none"
+            style={{ backgroundColor: tokens.bg, borderColor: tokens.borderStrong, color: tokens.text }}
+          />
+          {onOpenVirtualOMR && (
+            <button
+              type="button"
+              onClick={onOpenVirtualOMR}
+              className="rounded-[4px] border px-3 py-1.5 text-[12px] font-medium"
+              style={{ borderColor: tokens.danger, color: tokens.danger, backgroundColor: tokens.dangerWash }}
+            >
+              OMR Exams (PET, UPSC) →
+            </button>
+          )}
+        </div>
+      </div>
+
+      <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+        {filtered.map((ex) => (
+          <div
+            key={ex.id}
+            className="flex flex-col justify-between gap-4 rounded-[5px] border p-4 sm:p-5"
+            style={{ backgroundColor: tokens.bg, borderColor: tokens.border }}
+          >
+            <div className="space-y-2">
+              <div className="np-mono flex items-center justify-between text-[10.5px]">
+                <span
+                  className="rounded-[3px] border px-2 py-0.5 font-semibold"
+                  style={{ borderColor: tokens.borderStrong, color: tokens.text }}
+                >
+                  {ex.exam_code}
+                </span>
+                <span className="uppercase tracking-wider" style={{ color: tokens.primaryInk }}>
+                  CBT Mode
+                </span>
+              </div>
+              <h3 className="np-serif text-[20px] font-medium" style={{ color: tokens.text }}>
+                {ex.title}
+              </h3>
+              <p className="text-[12.5px] leading-relaxed" style={{ color: tokens.muted }}>
+                {ex.desc}
+              </p>
+
+              <div
+                className="grid grid-cols-3 divide-x rounded-[4px] border py-2 text-center"
+                style={{ backgroundColor: tokens.sheet, borderColor: tokens.border }}
+              >
+                <div>
+                  <div className="np-mono text-[9.5px] uppercase" style={{ color: tokens.faint }}>
+                    Total Qs
+                  </div>
+                  <div className="np-mono np-tnum text-[13px] font-semibold" style={{ color: tokens.text }}>
+                    {ex.total_questions} Qs
+                  </div>
+                </div>
+                <div style={{ borderColor: tokens.border }}>
+                  <div className="np-mono text-[9.5px] uppercase" style={{ color: tokens.faint }}>
+                    Duration
+                  </div>
+                  <div className="np-mono np-tnum text-[13px] font-semibold" style={{ color: tokens.primaryInk }}>
+                    {ex.duration_minutes} Mins
+                  </div>
+                </div>
+                <div style={{ borderColor: tokens.border }}>
+                  <div className="np-mono text-[9.5px] uppercase" style={{ color: tokens.faint }}>
+                    Negative
+                  </div>
+                  <div className="np-mono np-tnum text-[13px] font-semibold" style={{ color: tokens.danger }}>
+                    -{ex.negative_marks}
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <button
+              type="button"
+              onClick={() => setActiveExam(ex)}
+              className="min-h-[40px] w-full rounded-[4px] px-4 py-2 text-[13px] font-medium transition-colors"
+              style={{ backgroundColor: tokens.primary, color: tokens.primaryText }}
+            >
+              Start CBT Mock Test →
+            </button>
+          </div>
+        ))}
+      </div>
+
+      {activeExam && (
+        <InteractiveCbtRunnerModal test={activeExam} onClose={() => setActiveExam(null)} tokens={tokens} />
+      )}
+    </div>
+  );
+}
+
+function AdminMockUploader({ onTestCreated, tokens }) {
+  const [jsonText, setJsonText] = useState('');
+  const [status, setStatus] = useState('');
+
+  const handlePublishSample = async () => {
+    const { error } = await supabase.from('mock_tests').insert([
+      {
+        exam_code: 'UPSSSC PET',
+        title: `UPSSSC PET Practice Set #${Math.floor(Math.random() * 90) + 10}`,
+        mode: 'OMR',
+        total_questions: 5,
+        duration_minutes: 15,
+        positive_marks: 1,
+        negative_marks: 0.25,
+        is_active: true,
+        questions: SEED_MOCK_TESTS[0].questions,
+      },
+    ]);
+    if (error) {
+      setStatus(`Error: ${error.message}`);
+    } else {
+      setStatus('Published sample mock paper to the live archive.');
+      if (onTestCreated) onTestCreated();
+    }
+  };
+
+  const handleImportJson = async () => {
+    setStatus('');
+    if (!jsonText.trim()) return;
+    try {
+      const parsed = JSON.parse(jsonText);
+      const { error } = await supabase.from('mock_tests').insert([
+        {
+          exam_code: parsed.exam_code || 'CUSTOM',
+          title: parsed.title || 'Imported Mock Paper',
+          mode: parsed.mode || 'CBT',
+          total_questions: Array.isArray(parsed.questions) ? parsed.questions.length : 10,
+          duration_minutes: Number(parsed.duration_minutes) || 30,
+          positive_marks: Number(parsed.positive_marks) || 1,
+          negative_marks: Number(parsed.negative_marks) || 0.25,
+          is_active: true,
+          questions: Array.isArray(parsed.questions) ? parsed.questions : SEED_MOCK_TESTS[0].questions,
+        },
+      ]);
+      if (error) setStatus(`Import failed: ${error.message}`);
+      else {
+        setJsonText('');
+        setStatus('JSON paper imported and published live.');
+        if (onTestCreated) onTestCreated();
+      }
+    } catch {
+      setStatus('Invalid JSON format. Please check brackets and quotes.');
+    }
+  };
+
+  return (
+    <div className="space-y-3">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div>
+          <p className="np-mono text-[10.5px] uppercase tracking-wider" style={{ color: tokens.primaryInk }}>
+            Quick JSON / Bulk Publisher
+          </p>
+          <h3 className="np-serif text-[19px] font-medium" style={{ color: tokens.text }}>
+            Import full mock test JSON
+          </h3>
+        </div>
+        <button
+          type="button"
+          onClick={handlePublishSample}
+          className="rounded-[4px] border px-3 py-1.5 text-[12px] font-medium"
+          style={{ borderColor: tokens.borderStrong, backgroundColor: tokens.bg, color: tokens.text }}
+        >
+          + Publish Ready Sample Mock
+        </button>
+      </div>
+
+      <textarea
+        rows={3}
+        value={jsonText}
+        onChange={(e) => setJsonText(e.target.value)}
+        placeholder='Paste mock test JSON e.g. {"exam_code":"SSC CGL","title":"Tier-1 Set #2","duration_minutes":60,"questions":[...]}'
+        className="np-mono w-full rounded-[4px] border p-3 text-[12px] focus:outline-none"
+        style={{ backgroundColor: tokens.bg, borderColor: tokens.borderStrong, color: tokens.text }}
+      />
+
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <button
+          type="button"
+          onClick={handleImportJson}
+          className="rounded-[4px] px-4 py-2 text-[12.5px] font-medium"
+          style={{ backgroundColor: tokens.primary, color: tokens.primaryText }}
+        >
+          Import &amp; Publish JSON
+        </button>
+        {status && (
+          <span className="text-[12px] font-medium" style={{ color: tokens.success }}>
+            {status}
+          </span>
+        )}
+      </div>
+    </div>
+  );
+}
+
+const OMR_SAMPLE_QUESTIONS = [
+  {
+    qNo: 1,
+    section: 'SERIES A · INDIAN ECONOMY (PYQ)',
+    q: 'Match List-I with List-II: (a) ISI Mark, (b) Hallmark, (c) Eco Mark, (d) BIS Standard Mark with (i) Purity of precious metals, (ii) Conformity with Indian Standards, (iii) Environment-friendly products, (iv) Product conformity certification:',
+    options: [
+      { id: 'A', text: 'a-i, b-ii, c-iv, d-iii' },
+      { id: 'B', text: 'a-iii, b-iv, c-i, d-ii' },
+      { id: 'C', text: 'a-ii, b-i, c-iii, d-iv' },
+      { id: 'D', text: 'a-iv, b-iii, c-ii, d-i' },
+    ],
+    ans: 'C',
+  },
+  {
+    qNo: 2,
+    section: 'SERIES A · INDIAN HISTORY (PYQ)',
+    q: 'Who founded the "Atmiya Sabha" in 1815 to propagate monotheistic ideals and social reform in Bengal?',
+    options: [
+      { id: 'A', text: 'Swami Dayananda Saraswati' },
+      { id: 'B', text: 'Raja Ram Mohan Roy' },
+      { id: 'C', text: 'Ishwar Chandra Vidyasagar' },
+      { id: 'D', text: 'Keshab Chandra Sen' },
+    ],
+    ans: 'B',
+  },
+  {
+    qNo: 3,
+    section: 'SERIES A · INDIAN POLITY',
+    q: 'Under which Constitutional Amendment Act was the voting age reduced from 21 years to 18 years in India?',
+    options: [
+      { id: 'A', text: '42nd Amendment Act' },
+      { id: 'B', text: '44th Amendment Act' },
+      { id: 'C', text: '61st Amendment Act' },
+      { id: 'D', text: '73rd Amendment Act' },
+    ],
+    ans: 'C',
+  },
+  {
+    qNo: 4,
+    section: 'SERIES A · GEOGRAPHY',
+    q: 'Which of the following rivers flows through a rift valley between the Vindhya and Satpura ranges?',
+    options: [
+      { id: 'A', text: 'Narmada' },
+      { id: 'B', text: 'Mahanadi' },
+      { id: 'C', text: 'Yamuna' },
+      { id: 'D', text: 'Kosi' },
+    ],
+    ans: 'A',
+  },
+  {
+    qNo: 5,
+    section: 'SERIES A · GENERAL SCIENCE',
+    q: 'Which vitamin deficiency is the primary cause of Scurvy?',
+    options: [
+      { id: 'A', text: 'Vitamin A' },
+      { id: 'B', text: 'Vitamin B12' },
+      { id: 'C', text: 'Vitamin C' },
+      { id: 'D', text: 'Vitamin D' },
+    ],
+    ans: 'C',
+  },
+  {
+    qNo: 6,
+    section: 'SERIES A · UP SPECIAL',
+    q: 'In which district of Uttar Pradesh is the famous "Nawabganj Bird Sanctuary" situated?',
+    options: [
+      { id: 'A', text: 'Unnao' },
+      { id: 'B', text: 'Mathura' },
+      { id: 'C', text: 'Varanasi' },
+      { id: 'D', text: 'Agra' },
+    ],
+    ans: 'A',
+  },
+];
+
+function VirtualOMRSheet({ tokens }) {
+  const [candidateName, setCandidateName] = useState('');
+  const [rollNumber, setRollNumber] = useState('');
+  const [signature, setSignature] = useState('');
+  const [series, setSeries] = useState('A');
+  const [penLock, setPenLock] = useState(false);
+  const [qIdx, setQIdx] = useState(0);
+  const [bubbles, setBubbles] = useState({});
+  const [evaluated, setEvaluated] = useState(false);
+
+  const currentQ = OMR_SAMPLE_QUESTIONS[qIdx];
+
+  const handleBubble = (qNo, optId) => {
+    if (evaluated) return;
+    if (penLock && bubbles[qNo]) return;
+    setBubbles((prev) => ({ ...prev, [qNo]: optId }));
+  };
+
+  const result = useMemo(() => {
+    let correct = 0;
+    let wrong = 0;
+    OMR_SAMPLE_QUESTIONS.forEach((item) => {
+      const b = bubbles[item.qNo];
+      if (!b) return;
+      if (b === item.ans) correct += 1;
+      else wrong += 1;
+    });
+    const score = Number((correct * 1 - wrong * 0.25).toFixed(2));
+    return {
+      correct,
+      wrong,
+      unattempted: OMR_SAMPLE_QUESTIONS.length - correct - wrong,
+      score,
+    };
+  }, [bubbles]);
+
+  return (
+    <div className="space-y-5 text-[#1A1916]">
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#E2DDD2] pb-3">
+        <span className="np-mono text-[11px] font-semibold uppercase tracking-widest text-[#B83227]">
+          UPSSSC PET &bull; OMR ANSWER SHEET (SERIES {series})
+        </span>
+        <label className="flex cursor-pointer items-center gap-2 text-[12px] font-medium text-[#5A564E]">
+          <input
+            type="checkbox"
+            checked={penLock}
+            onChange={(e) => setPenLock(e.target.checked)}
+            style={{ accentColor: tokens.primary }}
+          />
+          <span>{penLock ? 'Strict Pen-Lock (On)' : 'Practice Mode (Editable)'}</span>
+        </label>
+      </div>
+
+      <div className="space-y-3 rounded-[5px] border border-[#B83227]/60 bg-white p-4">
+        <div className="np-mono text-[10.5px] font-semibold uppercase tracking-wider text-[#B83227]">
+          Candidate Particulars (Use Black / Blue Ballpoint Pen)
+        </div>
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+          <div>
+            <label className="np-mono mb-1 block text-[10px] uppercase text-[#7E7970]">
+              Candidate Name
+            </label>
+            <input
+              type="text"
+              value={candidateName}
+              onChange={(e) => setCandidateName(e.target.value.toUpperCase())}
+              placeholder="FULL NAME IN BLOCK LETTERS"
+              className="w-full rounded-[4px] border border-[#CBC4B6] bg-[#F8F6F1] px-3 py-2 text-[12.5px] font-medium focus:outline-none"
+            />
+          </div>
+          <div>
+            <label className="np-mono mb-1 block text-[10px] uppercase text-[#7E7970]">
+              Roll Number (10 Digits)
+            </label>
+            <input
+              type="text"
+              maxLength={10}
+              value={rollNumber}
+              onChange={(e) => setRollNumber(e.target.value.replace(/\D/g, ''))}
+              placeholder="e.g. 2604051029"
+              className="np-mono w-full rounded-[4px] border border-[#CBC4B6] bg-[#F8F6F1] px-3 py-2 text-[12.5px] focus:outline-none"
+            />
+          </div>
+          <div>
+            <label className="np-mono mb-1 block text-[10px] uppercase text-[#7E7970]">
+              Booklet Series
+            </label>
+            <div className="flex items-center gap-2">
+              {['A', 'B', 'C', 'D'].map((s) => (
+                <button
+                  key={s}
+                  type="button"
+                  onClick={() => setSeries(s)}
+                  className="np-mono h-8 w-8 rounded-full border text-[12px] font-semibold transition-colors"
+                  style={{
+                    backgroundColor: series === s ? '#1A1916' : '#FFFFFF',
+                    borderColor: series === s ? '#1A1916' : '#B83227',
+                    color: series === s ? '#FFFFFF' : '#B83227',
+                  }}
+                >
+                  {s}
+                </button>
+              ))}
+            </div>
+          </div>
+        </div>
+
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+          <div>
+            <label className="np-mono mb-1 block text-[10px] uppercase text-[#7E7970]">
+              Candidate Running Hand Signature
+            </label>
+            <input
+              type="text"
+              value={signature}
+              onChange={(e) => setSignature(e.target.value)}
+              placeholder="Type your signature here..."
+              className="w-full rounded-[4px] border border-[#CBC4B6] bg-[#F8F6F1] px-3 py-2 text-[12.5px] focus:outline-none"
+            />
+          </div>
+          <div className="flex flex-col justify-center rounded-[4px] border border-[#CBC4B6] bg-[#F8F6F1] px-3 py-1.5 text-center">
+            <span className="np-mono text-[9.5px] uppercase text-[#7E7970]">Live Signature Preview</span>
+            <span className="np-serif text-[20px] italic" style={{ color: tokens.primary }}>
+              {signature || 'Signature Preview'}
+            </span>
+          </div>
+        </div>
+      </div>
+
+      <div className="grid grid-cols-1 gap-5 lg:grid-cols-12">
+        <div className="space-y-4 rounded-[5px] border border-[#CBC4B6] bg-white p-4 sm:p-5 lg:col-span-7">
+          <div className="flex items-center justify-between gap-2 border-b border-[#E2DDD2] pb-2.5">
+            <div>
+              <span className="np-mono text-[10px] font-semibold uppercase" style={{ color: tokens.primary }}>
+                {currentQ.section}
+              </span>
+              <h3 className="np-serif text-[19px] font-medium">UPSSSC PET Question Paper (Mock #1)</h3>
+            </div>
+            <div className="flex items-center gap-1.5">
+              <button
+                type="button"
+                disabled={qIdx === 0}
+                onClick={() => setQIdx((i) => Math.max(0, i - 1))}
+                className="rounded-[4px] border border-[#CBC4B6] px-2.5 py-1 text-[12px] font-medium disabled:opacity-40"
+              >
+                ← Prev
+              </button>
+              <button
+                type="button"
+                disabled={qIdx === OMR_SAMPLE_QUESTIONS.length - 1}
+                onClick={() => setQIdx((i) => Math.min(OMR_SAMPLE_QUESTIONS.length - 1, i + 1))}
+                className="rounded-[4px] px-3 py-1 text-[12px] font-medium text-white"
+                style={{ backgroundColor: tokens.primary }}
+              >
+                Next →
+              </button>
+            </div>
+          </div>
+
+          <div className="space-y-3">
+            <p className="np-mono text-[11px] font-semibold text-[#B83227]">
+              Question {currentQ.qNo} of {OMR_SAMPLE_QUESTIONS.length}
+            </p>
+            <p className="text-[14.5px] font-medium leading-relaxed">{currentQ.q}</p>
+            <div className="space-y-2">
+              {currentQ.options.map((opt) => {
+                const picked = bubbles[currentQ.qNo] === opt.id;
+                return (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    onClick={() => handleBubble(currentQ.qNo, opt.id)}
+                    className="flex w-full items-center gap-2.5 rounded-[4px] border px-3 py-2 text-left text-[13px] transition-colors"
+                    style={{
+                      borderColor: picked ? tokens.primary : '#E2DDD2',
+                      backgroundColor: picked ? '#EDF2F9' : '#F8F6F1',
+                    }}
+                  >
+                    <span className="np-mono font-semibold">({opt.id})</span>
+                    <span>{opt.text}</span>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        </div>
+
+        <div className="flex flex-col justify-between rounded-[5px] border border-[#CBC4B6] bg-white p-4 lg:col-span-5">
+          <div>
+            <div className="np-mono mb-3 flex items-center justify-between border-b border-[#E2DDD2] pb-2 text-[11px] font-semibold">
+              <span>Q.1–{OMR_SAMPLE_QUESTIONS.length}</span>
+              <span className="tracking-[0.35em] text-[#B83227]">A B C D</span>
+            </div>
+
+            <div className="divide-y divide-[#EFECE4]">
+              {OMR_SAMPLE_QUESTIONS.map((item, rowIdx) => {
+                const filled = bubbles[item.qNo];
+                const isActiveRow = rowIdx === qIdx;
+                return (
+                  <div
+                    key={item.qNo}
+                    onClick={() => setQIdx(rowIdx)}
+                    className="flex cursor-pointer items-center justify-between px-2 py-2.5"
+                    style={{ backgroundColor: isActiveRow ? '#F8F6F1' : 'transparent' }}
+                  >
+                    <span className="np-mono np-tnum text-[12px] font-semibold">
+                      {String(item.qNo).padStart(2, '0')}
+                    </span>
+                    <div className="flex items-center gap-2.5">
+                      {['A', 'B', 'C', 'D'].map((opt) => {
+                        const isMarked = filled === opt;
+                        const isCorrectOpt = evaluated && item.ans === opt;
+                        const isWrongMarked = evaluated && isMarked && item.ans !== opt;
+                        return (
+                          <button
+                            key={opt}
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              setQIdx(rowIdx);
+                              handleBubble(item.qNo, opt);
+                            }}
+                            className="np-mono flex h-7 w-7 items-center justify-center rounded-full border text-[11px] font-semibold transition-all"
+                            style={{
+                              backgroundColor: isWrongMarked
+                                ? '#B83227'
+                                : isCorrectOpt
+                                ? '#206A4E'
+                                : isMarked
+                                ? '#1A1916'
+                                : '#FFFFFF',
+                              borderColor: isCorrectOpt ? '#206A4E' : isMarked ? '#1A1916' : '#B83227',
+                              color: isMarked || isCorrectOpt ? '#FFFFFF' : '#B83227',
+                            }}
+                          >
+                            {opt}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+
+          <div className="mt-4 space-y-2.5 border-t border-[#E2DDD2] pt-3">
+            {evaluated && (
+              <div className="rounded-[4px] border border-[#206A4E] bg-[#EBF4F0] p-3 text-[12.5px]">
+                <div className="font-semibold text-[#206A4E]">
+                  OMR Score: {result.score} / {OMR_SAMPLE_QUESTIONS.length}
+                </div>
+                <div className="text-[#5A564E]">
+                  Correct: {result.correct} &middot; Wrong: {result.wrong} &middot; Blank: {result.unattempted}
+                </div>
+              </div>
+            )}
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => setEvaluated(true)}
+                className="min-h-[38px] flex-1 rounded-[4px] px-3 py-1.5 text-[12.5px] font-medium text-white"
+                style={{ backgroundColor: tokens.primary }}
+              >
+                Evaluate OMR Sheet
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setBubbles({});
+                  setEvaluated(false);
+                }}
+                className="min-h-[38px] rounded-[4px] border border-[#CBC4B6] px-3 py-1.5 text-[12px] font-medium text-[#5A564E]"
+              >
+                Reset
+              </button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+const STRIP_PORTALS = [
+  { label: 'BTEUP', href: 'https://bteup.ac.in' },
+  { label: 'SSC', href: 'https://ssc.gov.in' },
+  { label: 'DBRAU', href: 'https://dbrau.ac.in' },
+  { label: 'UP Board', href: 'https://upmsp.edu.in' },
+  { label: 'CBSE Board', href: 'https://cbse.gov.in' },
+  { label: 'DSSSB', href: 'https://dsssb.delhi.gov.in' },
+  { label: 'RRB', href: 'https://www.rrbcdg.gov.in' },
+  { label: 'UP Scholarship', href: 'https://scholarship.up.gov.in' },
+  { label: 'AKTU', href: 'https://aktu.ac.in' },
+  { label: 'UPSSSC', href: 'https://upsssc.gov.in' },
+];
+
+function OfficialLinksStrip({ tokens }) {
+  return (
+    <section
+      className="rounded-[5px] border p-4 sm:p-5"
+      style={{ backgroundColor: tokens.sheet, borderColor: tokens.border }}
+    >
+      <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+        <div className="flex items-center gap-2.5">
+          <span
+            className="np-mono rounded-[3px] border px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wider"
+            style={{ borderColor: tokens.danger, color: tokens.danger, backgroundColor: tokens.dangerWash }}
+          >
+            Index Tabs
+          </span>
+          <h3 className="np-serif text-[18px] font-medium" style={{ color: tokens.text }}>
+            Official Exam &amp; Board Portals
+          </h3>
+        </div>
+        <span className="np-mono text-[10.5px]" style={{ color: tokens.faint }}>
+          Verified Govt. &amp; University Links
+        </span>
+      </div>
+
+      <div className="flex flex-wrap gap-2">
+        {STRIP_PORTALS.map((p) => (
+          <a
+            key={p.label}
+            href={p.href}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="inline-flex items-center gap-1.5 rounded-[4px] border px-3 py-1.5 text-[12.5px] font-medium transition-colors"
+            style={{
+              backgroundColor: tokens.bg,
+              borderColor: tokens.borderStrong,
+              color: tokens.text,
+            }}
+          >
+            <span className="h-1.5 w-1.5 rounded-full" style={{ backgroundColor: tokens.danger }} />
+            <span>{p.label}</span>
+            <span className="text-[11px]" style={{ color: tokens.faint }}>
+              ↗
+            </span>
+          </a>
+        ))}
+      </div>
+    </section>
+  );
+}
+
+function StudyChatbot({ onNavigate, tokens }) {
+  const [open, setOpen] = useState(false);
+  const [input, setInput] = useState('');
+  const [messages, setMessages] = useState([
+    {
+      role: 'bot',
+      text: 'Namaste! Main NotesPYQ AI Sahayak hoon. Kisi bhi PYQ, GK trick, ya exam doubt ke baare mein poochein!',
+    },
+  ]);
+
+  const sendPrompt = (text) => {
+    const q = text.trim();
+    if (!q) return;
+    const lower = q.toLowerCase();
+    let reply =
+      'Aap Library mein jaakar subject-wise free Notes & PYQs download kar sakte hain, ya bina login kiye apna PDF donate kar sakte hain.';
+
+    if (lower.includes('pet') || lower.includes('omr')) {
+      reply =
+        'UPSSSC PET ke liye roz 1 OMR Practice Set lagayein (100 Qs, -0.25 negative). GK, DI/Graphs aur Hindi par 65% weightage hota hai. Aap OMR Desk tab se turant practice shuru kar sakte hain!';
+    } else if (lower.includes('article') || lower.includes('14') || lower.includes('32')) {
+      reply =
+        'Fundamental Rights Trick (Art 14–32): "E-F-E-R-C-C" — Equality (14–18), Freedom (19–22), Exploitation (23–24), Religion (25–28), Culture/Education (29–30), Constitutional Remedies (32).';
+    } else if (lower.includes('math') || lower.includes('ssc')) {
+      reply =
+        'SSC Maths speed badhane ke liye: 1–30 squares, 1–20 cubes, aur percentage-to-fraction table yaad rakhein. Roz 1 timed CBT Mock lagayein aur unit-digit elimination use karein.';
+    } else if (lower.includes('upload') || lower.includes('donate') || lower.includes('pdf')) {
+      reply =
+        'Koi bhi student bina login kiye "Upload PDF" par click karke apna Notes ya PYQ PDF (max 10 MB) donate kar sakta hai — yeh turant live ho jaata hai!';
+    }
+
+    setMessages((prev) => [...prev, { role: 'user', text: q }, { role: 'bot', text: reply }]);
+    setInput('');
+  };
+
+  return (
+    <div className="fixed bottom-20 right-4 z-40 md:bottom-5 md:right-5">
+      {open && (
+        <div
+          className="mb-3 flex h-[430px] w-[320px] max-w-[calc(100vw-2rem)] flex-col overflow-hidden rounded-[6px] border"
+          style={{
+            backgroundColor: tokens.sheet,
+            borderColor: tokens.borderStrong,
+            borderLeft: `3px solid ${tokens.primary}`,
+            boxShadow: tokens.shadow,
+          }}
+        >
+          <div
+            className="flex items-center justify-between px-4 py-3"
+            style={{ backgroundColor: tokens.primary, color: tokens.primaryText }}
+          >
+            <div>
+              <div className="text-[14px] font-semibold leading-tight">NotesPYQ AI Sahayak</div>
+              <div className="text-[11px] opacity-85">24/7 Doubt Solver &amp; Exam Guide</div>
+            </div>
+            <button
+              type="button"
+              onClick={() => setOpen(false)}
+              aria-label="Close AI Sahayak"
+              className="rounded-[3px] px-2 py-1 text-[14px] font-semibold hover:bg-black/15"
+            >
+              ✕
+            </button>
+          </div>
+
+          <div
+            className="flex-1 space-y-2.5 overflow-y-auto p-3.5 text-[12.5px]"
+            style={{ backgroundColor: tokens.bg }}
+          >
+            {messages.map((m, i) => (
+              <div
+                key={i}
+                className={`max-w-[90%] rounded-[5px] border px-3 py-2 leading-relaxed ${
+                  m.role === 'user' ? 'ml-auto' : 'mr-auto'
+                }`}
+                style={{
+                  backgroundColor: m.role === 'user' ? tokens.primary : tokens.sheet,
+                  borderColor: m.role === 'user' ? tokens.primary : tokens.border,
+                  color: m.role === 'user' ? tokens.primaryText : tokens.text,
+                }}
+              >
+                {m.text}
+              </div>
+            ))}
+          </div>
+
+          <div
+            className="flex flex-wrap gap-1.5 border-t px-3 py-2"
+            style={{ borderColor: tokens.border, backgroundColor: tokens.sheet }}
+          >
+            {[
+              'UPSSSC PET ki taiyari kaise karein?',
+              'Article 14 se 32 ki short trick',
+              'SSC Maths speed tips',
+            ].map((chip) => (
+              <button
+                key={chip}
+                type="button"
+                onClick={() => sendPrompt(chip)}
+                className="rounded-full border px-2.5 py-1 text-[11px] font-medium transition-colors"
+                style={{
+                  borderColor: tokens.primary,
+                  backgroundColor: tokens.primaryWash,
+                  color: tokens.primaryInk,
+                }}
+              >
+                {chip}
+              </button>
+            ))}
+            {onNavigate && (
+              <button
+                type="button"
+                onClick={() => {
+                  onNavigate('Upload');
+                  setOpen(false);
+                }}
+                className="rounded-full border px-2.5 py-1 text-[11px] font-medium"
+                style={{
+                  borderColor: tokens.success,
+                  backgroundColor: tokens.successWash,
+                  color: tokens.success,
+                }}
+              >
+                + Donate PDF
+              </button>
+            )}
+          </div>
+
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              sendPrompt(input);
+            }}
+            className="flex items-center gap-2 border-t p-2.5"
+            style={{ borderColor: tokens.border, backgroundColor: tokens.sheet }}
+          >
+            <input
+              type="text"
+              value={input}
+              onChange={(e) => setInput(e.target.value)}
+              placeholder="Apna doubt ya sawal likhein..."
+              className="min-w-0 flex-1 rounded-[4px] border px-3 py-1.5 text-[12.5px] focus:outline-none"
+              style={{
+                backgroundColor: tokens.inputBg,
+                borderColor: tokens.borderStrong,
+                color: tokens.text,
+              }}
+            />
+            <button
+              type="submit"
+              className="shrink-0 rounded-[4px] px-3 py-1.5 text-[12.5px] font-medium"
+              style={{ backgroundColor: tokens.primary, color: tokens.primaryText }}
+            >
+              Send
+            </button>
+          </form>
+        </div>
+      )}
+
+      <div className="flex justify-end">
+        <button
+          type="button"
+          onClick={() => setOpen((prev) => !prev)}
+          className="inline-flex items-center gap-2 rounded-full px-4 py-2.5 text-[13px] font-medium transition-transform active:scale-95"
+          style={{
+            backgroundColor: tokens.primary,
+            color: tokens.primaryText,
+            boxShadow: tokens.shadow,
+          }}
+        >
+          <span>{open ? '✕ Close AI' : 'Ask AI Sahayak'}</span>
+        </button>
+      </div>
+    </div>
+  );
+}
+
+// ============================================================================
 // 0. QUIET STATIONERY READING CONTROLS (3 Pen Inks + Paper / Lamp Mode)
 // ============================================================================
 function StationeryThemeMenu({ inkColor, themeMode, onChangeInk, onToggleMode, tokens }) {
@@ -412,10 +2271,7 @@ function StationeryThemeMenu({ inkColor, themeMode, onChangeInk, onToggleMode, t
           color: tokens.muted,
         }}
       >
-        <span
-          className="h-3.5 w-3.5 rounded-full"
-          style={{ backgroundColor: tokens.primary }}
-        />
+        <span className="h-3.5 w-3.5 rounded-full" style={{ backgroundColor: tokens.primary }} />
       </button>
 
       <button
@@ -501,27 +2357,9 @@ function StationeryThemeMenu({ inkColor, themeMode, onChangeInk, onToggleMode, t
 }
 
 // ============================================================================
-// 1. QUIET ARCHIVAL PROMO STRIP (Shown only on ?doc= shared links or Share modal)
+// 1. QUIET ARCHIVAL PROMO STRIP
 // ============================================================================
 function PromoBannerCard({ item, compact = false, tokens }) {
-  const [imgFailed, setImgFailed] = useState(false);
-
-  if (!imgFailed && !compact) {
-    return (
-      <div
-        className="overflow-hidden rounded-[5px] border"
-        style={{ borderColor: tokens.border, backgroundColor: tokens.sheet }}
-      >
-        <img
-          src="/banner.png"
-          alt="NotesPYQ — Student Archive"
-          onError={() => setImgFailed(true)}
-          className="h-auto w-full object-cover"
-        />
-      </div>
-    );
-  }
-
   return (
     <div
       className={`rounded-[5px] border ${compact ? 'p-3.5 sm:p-4' : 'p-5'}`}
@@ -566,7 +2404,9 @@ function PromoBannerCard({ item, compact = false, tokens }) {
 
       <div className="mt-3 flex items-center justify-between text-[11.5px]" style={{ color: tokens.muted }}>
         <span>Notes, PYQs, CBT mocks &amp; Virtual OMR</span>
-        <span className="np-mono" style={{ color: tokens.primaryInk }}>notespyq.vercel.app</span>
+        <span className="np-mono" style={{ color: tokens.primaryInk }}>
+          notespyq.vercel.app
+        </span>
       </div>
     </div>
   );
@@ -577,7 +2417,6 @@ function PromoBannerCard({ item, compact = false, tokens }) {
 // ============================================================================
 function ShareMaterialModal({ item, onClose, onNotify, tokens }) {
   const [copied, setCopied] = useState(false);
-  const [sharingNative, setSharingNative] = useState(false);
 
   if (!item) return null;
 
@@ -609,30 +2448,6 @@ function ShareMaterialModal({ item, onClose, onNotify, tokens }) {
       '_blank',
       'noopener,noreferrer'
     );
-  };
-
-  const handleNativeShare = async () => {
-    if (!navigator?.share) {
-      handleWhatsAppShare();
-      return;
-    }
-    setSharingNative(true);
-    try {
-      const res = await fetch('/banner.png');
-      if (res.ok) {
-        const blob = await res.blob();
-        const file = new File([blob], 'NotesPYQ-Banner.png', { type: blob.type || 'image/png' });
-        if (navigator.canShare && navigator.canShare({ files: [file] })) {
-          await navigator.share({ title: `${item.title} — NotesPYQ`, text: promoMessage, files: [file] });
-          setSharingNative(false);
-          return;
-        }
-      }
-      await navigator.share({ title: `${item.title} — NotesPYQ`, text: promoMessage, url: shareUrl });
-    } catch {
-      // User dismissed share sheet
-    }
-    setSharingNative(false);
   };
 
   return (
@@ -717,15 +2532,14 @@ function ShareMaterialModal({ item, onClose, onNotify, tokens }) {
           </button>
           <button
             type="button"
-            disabled={sharingNative}
-            onClick={handleNativeShare}
-            className="min-h-[40px] rounded-[4px] px-4 py-2 text-[13px] font-medium transition-colors disabled:opacity-60"
+            onClick={handleCopy}
+            className="min-h-[40px] rounded-[4px] px-4 py-2 text-[13px] font-medium transition-colors"
             style={{
               backgroundColor: tokens.primary,
               color: tokens.primaryText,
             }}
           >
-            {sharingNative ? 'Preparing...' : 'Share banner + link'}
+            Copy Share Message
           </button>
         </div>
       </div>
@@ -769,7 +2583,6 @@ function PdfPreviewModal({ item, isSaved, onToggleSave, onClose, onShare, onNoti
         }}
         onClick={(e) => e.stopPropagation()}
       >
-        {/* Top Reader Header */}
         <div
           className="flex flex-wrap items-start justify-between gap-3 border-b px-4 py-3.5 sm:px-5"
           style={{ borderColor: tokens.border, backgroundColor: tokens.bg }}
@@ -803,14 +2616,59 @@ function PdfPreviewModal({ item, isSaved, onToggleSave, onClose, onShare, onNoti
           </button>
         </div>
 
-        {/* Distraction-free PDF Frame */}
-        <div className="relative flex-1" style={{ backgroundColor: tokens.stone }}>
+        <div className="relative flex-1 overflow-y-auto" style={{ backgroundColor: tokens.stone }}>
           {safeUrl ? (
-            <iframe
-              src={`https://docs.google.com/gview?embedded=true&url=${encodeURIComponent(item.file_url)}`}
-              title={item.title}
-              className="h-full w-full border-0 bg-white"
-            />
+            item.file_url.startsWith('blob:') ? (
+              Array.isArray(item.sample_lines) && item.sample_lines.length > 0 ? (
+                <div className="mx-auto max-w-2xl p-4 sm:p-8">
+                  <div
+                    className="space-y-4 rounded-[5px] border p-6 sm:p-8"
+                    style={{ backgroundColor: tokens.sheet, borderColor: tokens.border }}
+                  >
+                    <div className="border-b pb-3" style={{ borderColor: tokens.border }}>
+                      <span className="np-mono text-[10px] uppercase tracking-wider" style={{ color: typeColor }}>
+                        {item.doc_type} &middot; {item.branch} &middot; {item.semester} Sem &middot; {item.year}
+                      </span>
+                      <h4 className="np-serif mt-1 text-[22px] font-medium" style={{ color: tokens.text }}>
+                        {item.title}
+                      </h4>
+                      <p className="mt-0.5 text-[12px]" style={{ color: tokens.faint }}>
+                        Contributed by {item.uploader_name || 'Anonymous'} &middot; {item.file_size || 'PDF'}
+                      </p>
+                    </div>
+                    <div className="space-y-2.5 text-[13.5px] leading-relaxed" style={{ color: tokens.text }}>
+                      {item.sample_lines.map((line, idx) => (
+                        <p key={idx} className="border-b pb-2" style={{ borderColor: tokens.border }}>
+                          {line}
+                        </p>
+                      ))}
+                    </div>
+                  </div>
+                </div>
+              ) : (
+                <object data={item.file_url} type="application/pdf" className="h-full w-full">
+                  <div className="flex h-full flex-col items-center justify-center gap-3 p-6 text-center">
+                    <p className="text-[13.5px] font-medium" style={{ color: tokens.text }}>
+                      Uploaded PDF is ready for viewing.
+                    </p>
+                    <button
+                      type="button"
+                      onClick={handleModalDownload}
+                      className="rounded-[4px] px-4 py-2 text-[13px] font-medium"
+                      style={{ backgroundColor: tokens.primary, color: tokens.primaryText }}
+                    >
+                      Download PDF
+                    </button>
+                  </div>
+                </object>
+              )
+            ) : (
+              <iframe
+                src={`https://docs.google.com/gview?embedded=true&url=${encodeURIComponent(item.file_url)}`}
+                title={item.title}
+                className="h-full w-full border-0 bg-white"
+              />
+            )
           ) : (
             <div className="flex h-full items-center justify-center p-6 text-center text-[13.5px] font-medium" style={{ color: tokens.danger }}>
               Security warning: Blocked untrusted file URL.
@@ -818,7 +2676,6 @@ function PdfPreviewModal({ item, isSaved, onToggleSave, onClose, onShare, onNoti
           )}
         </div>
 
-        {/* Bottom Action Bar */}
         <div
           className="flex flex-wrap items-center justify-between gap-2 border-t px-4 py-3 sm:px-5"
           style={{ borderColor: tokens.border, backgroundColor: tokens.sheet }}
@@ -828,7 +2685,7 @@ function PdfPreviewModal({ item, isSaved, onToggleSave, onClose, onShare, onNoti
               <button
                 type="button"
                 onClick={() => onToggleSave(item)}
-                className="min-h-[38px] inline-flex items-center gap-1.5 rounded-[4px] border px-3 py-1.5 text-[12.5px] font-medium transition-colors"
+                className="inline-flex min-h-[38px] items-center gap-1.5 rounded-[4px] border px-3 py-1.5 text-[12.5px] font-medium transition-colors"
                 style={{
                   borderColor: isSaved ? tokens.primary : tokens.borderStrong,
                   backgroundColor: isSaved ? tokens.primaryWash : tokens.sheet,
@@ -860,7 +2717,7 @@ function PdfPreviewModal({ item, isSaved, onToggleSave, onClose, onShare, onNoti
               type="button"
               disabled={downloading}
               onClick={handleModalDownload}
-              className="min-h-[38px] inline-flex items-center gap-1.5 rounded-[4px] px-4 py-1.5 text-[13px] font-medium transition-colors disabled:opacity-60"
+              className="inline-flex min-h-[38px] items-center gap-1.5 rounded-[4px] px-4 py-1.5 text-[13px] font-medium transition-colors disabled:opacity-60"
               style={{
                 backgroundColor: tokens.primary,
                 color: tokens.primaryText,
@@ -877,7 +2734,7 @@ function PdfPreviewModal({ item, isSaved, onToggleSave, onClose, onShare, onNoti
 }
 
 // ============================================================================
-// 4. CONTRIBUTE / UPLOAD PAGE (7 / 5 Asymmetrical Form + Live Listing Preview)
+// 4. CONTRIBUTE / ZERO-LOGIN PDF DONATION PAGE
 // ============================================================================
 function UploadMaterialPage({ onUploadSuccess, onGoHome, onNotify, tokens }) {
   const [docType, setDocType] = useState('Notes');
@@ -921,14 +2778,13 @@ function UploadMaterialPage({ onUploadSuccess, onGoHome, onNotify, tokens }) {
     return () => clearInterval(timer);
   }, []);
 
-  // Strict PDF validation: extension, MIME type, 10 MB limit, and %PDF- magic bytes
   const validateAndSetPdf = async (file) => {
     setFileError('');
     setUploadSuccessBanner(false);
     if (!file) return;
 
     const hasPdfExt = file.name.toLowerCase().endsWith('.pdf');
-    const hasPdfMime = file.type === 'application/pdf';
+    const hasPdfMime = file.type === 'application/pdf' || file.type === '';
 
     if (!hasPdfExt || !hasPdfMime) {
       setPdfFile(null);
@@ -1003,11 +2859,11 @@ function UploadMaterialPage({ onUploadSuccess, onGoHome, onNotify, tokens }) {
     if (!isFormValid || isSubmitting) return;
 
     setIsSubmitting(true);
-    setUploadProgress(15);
+    setUploadProgress(20);
 
     const progressTimer = setInterval(() => {
-      setUploadProgress((prev) => (prev < 85 ? prev + 10 : prev));
-    }, 300);
+      setUploadProgress((prev) => (prev < 85 ? prev + 15 : prev));
+    }, 200);
 
     try {
       const cleanSubject = sanitizeText(subject, 120);
@@ -1023,9 +2879,7 @@ function UploadMaterialPage({ onUploadSuccess, onGoHome, onNotify, tokens }) {
           upsert: false,
         });
 
-      if (storageError) {
-        throw new Error(`Storage upload failed: ${storageError.message}`);
-      }
+      if (storageError) throw new Error(`Storage upload failed: ${storageError.message}`);
 
       setUploadProgress(90);
 
@@ -1101,13 +2955,13 @@ function UploadMaterialPage({ onUploadSuccess, onGoHome, onNotify, tokens }) {
     <div className="np-view-enter space-y-6">
       <div className="space-y-1 border-b pb-4" style={{ borderColor: tokens.text }}>
         <p className="np-mono text-[11px] uppercase tracking-[0.12em]" style={{ color: tokens.success }}>
-          Community archive
+          Zero-login community archive
         </p>
         <h1 className="np-serif text-[30px] font-medium leading-tight sm:text-[34px]" style={{ color: tokens.text }}>
-          Contribute study material
+          Donate study material (No login needed)
         </h1>
         <p className="text-[14px]" style={{ color: tokens.muted }}>
-          Share clean PDFs. Verified documents publish directly to the live student archive.
+          Share clean notes or PYQ PDFs without creating an account. Verified documents publish directly to the live student archive.
         </p>
       </div>
 
@@ -1154,7 +3008,6 @@ function UploadMaterialPage({ onUploadSuccess, onGoHome, onNotify, tokens }) {
       )}
 
       <div className="grid grid-cols-1 items-start gap-8 lg:grid-cols-12">
-        {/* Left Form (7 Cols) */}
         <form
           onSubmit={handleSubmit}
           noValidate
@@ -1164,7 +3017,6 @@ function UploadMaterialPage({ onUploadSuccess, onGoHome, onNotify, tokens }) {
             borderColor: tokens.border,
           }}
         >
-          {/* Bot honeypot */}
           <div className="hidden" aria-hidden="true">
             <label htmlFor="website_url">Website URL</label>
             <input
@@ -1231,7 +3083,9 @@ function UploadMaterialPage({ onUploadSuccess, onGoHome, onNotify, tokens }) {
                 style={inputStyle}
               >
                 {BRANCHES.map((b) => (
-                  <option key={b} value={b}>{b}</option>
+                  <option key={b} value={b}>
+                    {b}
+                  </option>
                 ))}
               </select>
             </div>
@@ -1250,7 +3104,9 @@ function UploadMaterialPage({ onUploadSuccess, onGoHome, onNotify, tokens }) {
                 style={inputStyle}
               >
                 {SEMESTERS.map((s) => (
-                  <option key={s} value={s}>{s} Semester</option>
+                  <option key={s} value={s}>
+                    {s} Semester
+                  </option>
                 ))}
               </select>
             </div>
@@ -1289,7 +3145,9 @@ function UploadMaterialPage({ onUploadSuccess, onGoHome, onNotify, tokens }) {
                 style={inputStyle}
               >
                 {YEARS.map((y) => (
-                  <option key={y} value={y}>{y}</option>
+                  <option key={y} value={y}>
+                    {y}
+                  </option>
                 ))}
               </select>
             </div>
@@ -1297,7 +3155,7 @@ function UploadMaterialPage({ onUploadSuccess, onGoHome, onNotify, tokens }) {
 
           <div className="space-y-1.5">
             <label htmlFor="up-uploader" className="np-mono block text-[10.5px] font-medium uppercase tracking-wider" style={{ color: tokens.faint }}>
-              6. Credit name <span className="normal-case opacity-75">(optional)</span>
+              6. Credit name <span className="normal-case opacity-75">(optional — leave blank for Anonymous)</span>
             </label>
             <input
               id="up-uploader"
@@ -1312,13 +3170,14 @@ function UploadMaterialPage({ onUploadSuccess, onGoHome, onNotify, tokens }) {
             />
           </div>
 
-          {/* Dropzone */}
           <div className="space-y-1.5">
             <div className="flex items-center justify-between text-[11px]">
               <span className="np-mono font-medium uppercase tracking-wider" style={{ color: tokens.faint }}>
                 7. Attach PDF
               </span>
-              <span className="np-mono" style={{ color: tokens.primaryInk }}>Max 10 MB &middot; %PDF verified</span>
+              <span className="np-mono" style={{ color: tokens.primaryInk }}>
+                Max 10 MB &middot; %PDF verified
+              </span>
             </div>
 
             {!pdfFile ? (
@@ -1341,7 +3200,7 @@ function UploadMaterialPage({ onUploadSuccess, onGoHome, onNotify, tokens }) {
                 <input
                   ref={fileInputRef}
                   type="file"
-                  accept="application/pdf"
+                  accept="application/pdf,.pdf"
                   disabled={isSubmitting}
                   onChange={(e) => validateAndSetPdf(e.target.files?.[0])}
                   className="hidden"
@@ -1460,7 +3319,6 @@ function UploadMaterialPage({ onUploadSuccess, onGoHome, onNotify, tokens }) {
           </button>
         </form>
 
-        {/* Right: Live Listing Preview & Quality Checklist (5 Cols) */}
         <aside className="space-y-5 lg:col-span-5">
           <div
             className="space-y-3 rounded-[5px] border p-5"
@@ -1536,7 +3394,7 @@ function AdminDashboardSection({
   const [lockoutUntil, setLockoutUntil] = useState(0);
   const [lockoutLeft, setLockoutLeft] = useState(0);
 
-  const [adminSubTab, setAdminSubTab] = useState('PDFS'); // 'PDFS' | 'MOCKS'
+  const [adminSubTab, setAdminSubTab] = useState('PDFS');
   const [allMaterials, setAllMaterials] = useState([]);
   const [loadingTable, setLoadingTable] = useState(false);
   const [typeFilter, setTypeFilter] = useState('ALL');
@@ -1545,7 +3403,6 @@ function AdminDashboardSection({
   const [modError, setModError] = useState('');
   const [previewItem, setPreviewItem] = useState(null);
 
-  // Mock test builder state
   const [mockTestsList, setMockTestsList] = useState([]);
   const [mockApiError, setMockApiError] = useState('');
   const [mtCode, setMtCode] = useState('SSC CGL');
@@ -1556,7 +3413,7 @@ function AdminDashboardSection({
   const [mtPosMarks, setMtPosMarks] = useState(2);
   const [mtNegMarks, setMtNegMarks] = useState(0.5);
   const [mtStatusMsg, setMtStatusMsg] = useState('');
-  const [mtStatusType, setMtStatusType] = useState('info'); // 'info' | 'success' | 'error'
+  const [mtStatusType, setMtStatusType] = useState('info');
 
   const [selectedTestId, setSelectedTestId] = useState('');
   const [qSection, setQSection] = useState('General Awareness');
@@ -1571,7 +3428,7 @@ function AdminDashboardSection({
   useEffect(() => {
     if (!lockoutUntil) {
       setLockoutLeft(0);
-      return;
+      return undefined;
     }
     const tick = () => {
       const rem = Math.max(0, Math.ceil((lockoutUntil - Date.now()) / 1000));
@@ -1586,7 +3443,7 @@ function AdminDashboardSection({
     return () => clearInterval(timer);
   }, [lockoutUntil]);
 
-  const fetchAdminMaterials = async () => {
+  const fetchAdminMaterials = useCallback(async () => {
     if (!session) return;
     setLoadingTable(true);
     setModError('');
@@ -1601,48 +3458,29 @@ function AdminDashboardSection({
       setModError(err?.message || 'Could not load materials.');
     }
     setLoadingTable(false);
-  };
+  }, [session]);
 
-  const loadAllMockTests = async () => {
+  const loadAllMockTests = useCallback(async () => {
     setMockApiError('');
     try {
-      const res = await fetch('/api/mock-engine', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ action: 'list-tests' }),
-      });
-      const rawText = await res.text();
-      let data = {};
-      try {
-        data = JSON.parse(rawText);
-      } catch {
-        throw new Error(`Unexpected response (HTTP ${res.status}).`);
-      }
-      if (!res.ok) {
-        setMockApiError(`Mock Engine API error (HTTP ${res.status}): ${data?.error || 'Could not load tests.'}`);
+      const { data, error } = await supabase
+        .from('mock_tests')
+        .select('*')
+        .order('created_at', { ascending: false });
+      if (error) {
+        setMockApiError(`Could not load tests: ${error.message}`);
         return;
       }
-      if (Array.isArray(data?.tests)) {
-        setMockTestsList(data.tests);
-        if (data.tests.length > 0) {
-          setSelectedTestId((prev) => prev || data.tests[0].id);
+      if (Array.isArray(data)) {
+        setMockTestsList(data);
+        if (data.length > 0) {
+          setSelectedTestId((prev) => prev || data[0].id);
         }
       }
     } catch (err) {
-      // Fall back to direct Supabase read for overview stats if API is unreachable
-      setMockApiError(`Mock Engine API unreachable: ${err?.message || 'Network error'}`);
-      if (session) {
-        const { data } = await supabase
-          .from('mock_tests')
-          .select('*')
-          .order('created_at', { ascending: false });
-        if (Array.isArray(data)) {
-          setMockTestsList(data);
-          if (data.length > 0) setSelectedTestId((prev) => prev || data[0].id);
-        }
-      }
+      setMockApiError(`Could not load tests: ${err?.message || 'Unexpected error'}`);
     }
-  };
+  }, []);
 
   useEffect(() => {
     if (session) {
@@ -1656,13 +3494,13 @@ function AdminDashboardSection({
       setModError('');
       setPreviewItem(null);
     }
-  }, [session]);
+  }, [session, fetchAdminMaterials, loadAllMockTests]);
 
   useEffect(() => {
     if (session && adminSubTab === 'MOCKS') {
       loadAllMockTests();
     }
-  }, [session, adminSubTab]);
+  }, [session, adminSubTab, loadAllMockTests]);
 
   const handleAdminLogin = async (e) => {
     e.preventDefault();
@@ -1713,7 +3551,6 @@ function AdminDashboardSection({
     setAuthLoading(false);
   };
 
-  // Inline two-step removal (no window.confirm or alert!)
   const handleConfirmDelete = async (item) => {
     if (!session) return;
     setModError('');
@@ -1756,6 +3593,7 @@ function AdminDashboardSection({
             negative_marks: Number(mtNegMarks) || 0.25,
             negative_rule_label: `-${mtNegMarks} per wrong`,
             is_active: true,
+            questions: [],
           },
         ])
         .select()
@@ -1763,7 +3601,7 @@ function AdminDashboardSection({
 
       if (error) {
         setMtStatusType('error');
-        setMtStatusMsg(`Error: ${error.message} (Use the JSON/AI uploader above if RLS blocks direct inserts.)`);
+        setMtStatusMsg(`Error: ${error.message}`);
       } else {
         setMtTitle('');
         setMtStatusType('success');
@@ -1787,2375 +3625,25 @@ function AdminDashboardSection({
     }
 
     try {
-      const res = await fetch('/api/mock-engine', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          action: 'add-question',
-          testId: selectedTestId,
-          question: {
-            section: sanitizeText(qSection, 60) || 'General',
-            en: {
-              question: sanitizeText(qText, 800),
-              options: [
-                { id: 'A', text: sanitizeText(qA, 300) },
-                { id: 'B', text: sanitizeText(qB, 300) },
-                { id: 'C', text: sanitizeText(qC, 300) },
-                { id: 'D', text: sanitizeText(qD, 300) },
-              ],
-              solution: sanitizeText(qExp, 500),
-            },
-            correctOptionId: qCorrect,
-          },
-        }),
+      const result = supabase.addQuestionToMock(selectedTestId, {
+        section: sanitizeText(qSection, 60) || 'General',
+        en: {
+          question: sanitizeText(qText, 800),
+          options: [
+            { id: 'A', text: sanitizeText(qA, 300) },
+            { id: 'B', text: sanitizeText(qB, 300) },
+            { id: 'C', text: sanitizeText(qC, 300) },
+            { id: 'D', text: sanitizeText(qD, 300) },
+          ],
+          solution: sanitizeText(qExp, 500),
+        },
+        correctOptionId: qCorrect,
       });
 
-      const rawText = await res.text();
-      let data = {};
-      try {
-        data = JSON.parse(rawText);
-      } catch {
-        throw new Error(`Unexpected response (HTTP ${res.status}).`);
-      }
-
-      if (!res.ok) {
+      if (result.error) {
         setMtStatusType('error');
-        setMtStatusMsg(`Error: ${data.error || 'Failed to add question.'}`);
+        setMtStatusMsg(`Error: ${result.error}`);
         return;
       }
 
       setQText('');
-      setQA('');
-      setQB('');
-      setQC('');
-      setQD('');
-      setQExp('');
-      await loadAllMockTests();
-      setMtStatusType('success');
-      setMtStatusMsg(`Question added. Total questions in this test: ${data.totalQuestions}`);
-    } catch (err) {
-      setMtStatusType('error');
-      setMtStatusMsg(`Network error: ${err?.message || 'Request failed.'}`);
-    }
-  };
-
-  const inputStyle = {
-    backgroundColor: tokens.bg,
-    borderColor: tokens.borderStrong,
-    color: tokens.text,
-  };
-
-  if (!session) {
-    return (
-      <div className="np-view-enter mx-auto max-w-md py-8">
-        <div
-          className="rounded-[5px] border p-6 sm:p-7"
-          style={{
-            backgroundColor: tokens.sheet,
-            borderColor: tokens.border,
-          }}
-        >
-          <div className="mb-5 border-b pb-4" style={{ borderColor: tokens.border }}>
-            <div className="np-mono flex items-center justify-between gap-2 text-[10.5px]">
-              <span className="uppercase tracking-wider" style={{ color: tokens.danger }}>
-                RAM-only session
-              </span>
-              <span style={{ color: tokens.faint }}>Auto-logout active</span>
-            </div>
-            <h2 className="np-serif mt-2 text-[28px] font-medium leading-tight" style={{ color: tokens.text }}>
-              Admin sign in
-            </h2>
-            <p className="mt-1 text-[13px]" style={{ color: tokens.muted }}>
-              For safety, your session clears automatically on refresh or tab close.
-            </p>
-          </div>
-
-          {authError && (
-            <div
-              className="mb-4 rounded-[4px] border p-3 text-[12.5px] font-medium"
-              style={{
-                backgroundColor: tokens.dangerWash,
-                borderColor: tokens.danger,
-                color: tokens.danger,
-              }}
-            >
-              {authError}
-            </div>
-          )}
-
-          {lockoutLeft > 0 && (
-            <div
-              className="mb-4 rounded-[4px] border p-3 text-[12.5px] font-medium"
-              style={{
-                backgroundColor: tokens.amberWash,
-                borderColor: tokens.amber,
-                color: tokens.amber,
-              }}
-            >
-              Security lockout active: retry in {lockoutLeft}s.
-            </div>
-          )}
-
-          <form onSubmit={handleAdminLogin} autoComplete="off" className="space-y-4">
-            <div className="space-y-1.5">
-              <label htmlFor="adm-email" className="np-mono block text-[10.5px] uppercase tracking-wider" style={{ color: tokens.faint }}>
-                Admin email
-              </label>
-              <input
-                id="adm-email"
-                type="email"
-                required
-                autoComplete="off"
-                disabled={lockoutLeft > 0}
-                value={email}
-                onChange={(e) => setEmail(e.target.value)}
-                placeholder="admin@notespyq.edu"
-                className="w-full rounded-[4px] border px-3 py-2.5 text-[13.5px] focus:outline-none disabled:opacity-50"
-                style={inputStyle}
-              />
-            </div>
-
-            <div className="space-y-1.5">
-              <label htmlFor="adm-pass" className="np-mono block text-[10.5px] uppercase tracking-wider" style={{ color: tokens.faint }}>
-                Password
-              </label>
-              <input
-                id="adm-pass"
-                type="password"
-                required
-                autoComplete="new-password"
-                disabled={lockoutLeft > 0}
-                value={password}
-                onChange={(e) => setPassword(e.target.value)}
-                placeholder="••••••••"
-                className="w-full rounded-[4px] border px-3 py-2.5 text-[13.5px] focus:outline-none disabled:opacity-50"
-                style={inputStyle}
-              />
-            </div>
-
-            <button
-              type="submit"
-              disabled={authLoading || lockoutLeft > 0}
-              className="min-h-[42px] w-full rounded-[4px] py-2.5 text-[13.5px] font-medium transition-colors disabled:opacity-50"
-              style={{ backgroundColor: tokens.text, color: tokens.bg }}
-            >
-              {authLoading ? 'Verifying...' : 'Unlock moderation desk →'}
-            </button>
-          </form>
-        </div>
-      </div>
-    );
-  }
-
-  const displayedRows = allMaterials.filter((m) =>
-    typeFilter === 'ALL' ? true : m.doc_type === typeFilter
-  );
-  const notesCount = allMaterials.filter((m) => m.doc_type === 'Notes').length;
-  const pyqCount = allMaterials.filter((m) => m.doc_type === 'PYQ').length;
-  const syllabusCount = allMaterials.filter((m) => m.doc_type === 'Syllabus').length;
-
-  return (
-    <div className="np-view-enter space-y-6">
-      {/* Header */}
-      <div
-        className="flex flex-wrap items-end justify-between gap-4 border-b pb-4"
-        style={{ borderColor: tokens.text }}
-      >
-        <div className="space-y-1">
-          <p className="np-mono text-[11px] uppercase tracking-[0.12em]" style={{ color: tokens.faint }}>
-            Moderation workspace
-          </p>
-          <h1 className="np-serif text-[32px] font-medium leading-tight" style={{ color: tokens.text }}>
-            Admin desk
-          </h1>
-        </div>
-
-        <div className="flex flex-wrap items-center gap-2.5">
-          <span
-            className="np-mono np-tnum inline-flex items-center gap-1.5 rounded-[3px] border px-2.5 py-1.5 text-[11.5px]"
-            style={{ backgroundColor: tokens.stone, borderColor: tokens.border, color: tokens.muted }}
-          >
-            <span className="h-1.5 w-1.5 rounded-full" style={{ backgroundColor: tokens.success }} />
-            Auto-lock {formatTimer(idleSecondsLeft)}
-          </span>
-          <button
-            type="button"
-            onClick={onForceLogout}
-            className="min-h-[36px] rounded-[4px] border px-3.5 py-1.5 text-[12.5px] font-medium transition-colors"
-            style={{
-              backgroundColor: tokens.dangerWash,
-              borderColor: tokens.danger,
-              color: tokens.danger,
-            }}
-          >
-            Lock &amp; logout
-          </button>
-        </div>
-      </div>
-
-      {/* Restrained 4-Column Divided Ledger Summary */}
-      <div
-        className="grid grid-cols-2 divide-y rounded-[5px] border sm:grid-cols-4 sm:divide-x sm:divide-y-0"
-        style={{
-          backgroundColor: tokens.sheet,
-          borderColor: tokens.border,
-          '--tw-divide-opacity': 1,
-        }}
-      >
-        {[
-          { label: 'Published PDFs', value: allMaterials.length, sub: 'Live archive' },
-          { label: 'Notes', value: notesCount, sub: 'Student notes' },
-          { label: 'PYQ papers', value: pyqCount, sub: 'Exam papers' },
-          { label: 'Mocks / Syllabus', value: `${mockTestsList.length} / ${syllabusCount}`, sub: 'Active sets' },
-        ].map((stat) => (
-          <div key={stat.label} className="p-4" style={{ borderColor: tokens.border }}>
-            <div className="np-mono text-[10.5px] uppercase tracking-wider" style={{ color: tokens.faint }}>
-              {stat.label}
-            </div>
-            <div className="np-serif np-tnum mt-1 text-[26px] font-medium" style={{ color: tokens.text }}>
-              {stat.value}
-            </div>
-            <div className="text-[12px]" style={{ color: tokens.muted }}>{stat.sub}</div>
-          </div>
-        ))}
-      </div>
-
-      {/* Underline Sub-Navigation */}
-      <div className="flex items-center gap-6 border-b text-[13.5px]" style={{ borderColor: tokens.border }}>
-        <button
-          type="button"
-          onClick={() => setAdminSubTab('PDFS')}
-          className="border-b-2 pb-2.5 transition-colors"
-          style={{
-            borderColor: adminSubTab === 'PDFS' ? tokens.text : 'transparent',
-            color: adminSubTab === 'PDFS' ? tokens.text : tokens.muted,
-            fontWeight: adminSubTab === 'PDFS' ? 600 : 400,
-          }}
-        >
-          Published PDFs <span className="np-mono np-tnum text-[12px]">({allMaterials.length})</span>
-        </button>
-        <button
-          type="button"
-          onClick={() => setAdminSubTab('MOCKS')}
-          className="border-b-2 pb-2.5 transition-colors"
-          style={{
-            borderColor: adminSubTab === 'MOCKS' ? tokens.text : 'transparent',
-            color: adminSubTab === 'MOCKS' ? tokens.text : tokens.muted,
-            fontWeight: adminSubTab === 'MOCKS' ? 600 : 400,
-          }}
-        >
-          Mock paper publisher
-        </button>
-      </div>
-
-      {adminSubTab === 'MOCKS' ? (
-        <div className="space-y-6">
-          {mockApiError && (
-            <div
-              className="rounded-[4px] border p-3.5 text-[12.5px] font-medium"
-              style={{ backgroundColor: tokens.dangerWash, borderColor: tokens.danger, color: tokens.danger }}
-            >
-              {mockApiError}
-            </div>
-          )}
-
-          {mtStatusMsg && (
-            <div
-              className="rounded-[4px] border p-3.5 text-[12.5px] font-medium"
-              style={{
-                backgroundColor: mtStatusType === 'error' ? tokens.dangerWash : tokens.successWash,
-                borderColor: mtStatusType === 'error' ? tokens.danger : tokens.success,
-                color: mtStatusType === 'error' ? tokens.danger : tokens.success,
-              }}
-            >
-              {mtStatusMsg}
-            </div>
-          )}
-
-          {/* Keep a light archival inner frame around AdminMockUploader until its own stylesheet is migrated */}
-          <div
-            className={`rounded-[5px] border p-3 sm:p-4 ${tokens.isDark ? 'bg-[#F8F6F1] text-[#1A1916]' : ''}`}
-            style={{
-              borderColor: tokens.border,
-              backgroundColor: tokens.isDark ? undefined : tokens.sheet,
-            }}
-          >
-            <AdminMockUploader onTestCreated={loadAllMockTests} />
-          </div>
-
-          <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
-            {/* Create Mock Test Form */}
-            <form
-              onSubmit={handleCreateMockTest}
-              className="space-y-4 rounded-[5px] border p-5 lg:col-span-5"
-              style={{ backgroundColor: tokens.sheet, borderColor: tokens.border }}
-            >
-              <h3 className="np-serif text-[20px] font-medium" style={{ color: tokens.text }}>
-                1. Create mock test
-              </h3>
-              <div className="space-y-3">
-                <select
-                  value={mtCode}
-                  onChange={(e) => setMtCode(e.target.value)}
-                  className="w-full rounded-[4px] border px-3 py-2 text-[13px] focus:outline-none"
-                  style={inputStyle}
-                >
-                  {[
-                    'SSC CGL', 'SSC CHSL', 'SSC MTS', 'SSC GD',
-                    'RRB NTPC', 'RRB Group D', 'RRB ALP',
-                    'IBPS PO/Clerk', 'SBI PO/Clerk', 'DSSSB',
-                    'UPSC CSE', 'NDA & NA', 'UPSC CDS', 'CAPF AC', 'UPSC IFoS', 'UPSC ESE', 'Geo-Scientist',
-                    'UPSSSC PET', 'UPPSC PCS', 'UPPSC RO/ARO', 'UP Police Constable', 'UP Police SI', 'UPSSSC Lekhpal', 'UPSSSC VDO',
-                    'NEET UG', 'CTET', 'CLAT UG', 'BPSC', 'MPPSC', 'RPSC RAS', 'UKPSC',
-                  ].map((c) => (
-                    <option key={c} value={c}>{c}</option>
-                  ))}
-                </select>
-                <input
-                  type="text"
-                  required
-                  placeholder="Test title (e.g., SSC CGL Tier-I Full Mock #1)"
-                  value={mtTitle}
-                  onChange={(e) => setMtTitle(e.target.value)}
-                  className="w-full rounded-[4px] border px-3 py-2 text-[13px] focus:outline-none"
-                  style={inputStyle}
-                />
-                <div className="grid grid-cols-2 gap-2.5">
-                  <select
-                    value={mtMode}
-                    onChange={(e) => setMtMode(e.target.value)}
-                    className="w-full rounded-[4px] border px-3 py-2 text-[13px] focus:outline-none"
-                    style={inputStyle}
-                  >
-                    <option value="CBT">CBT mode</option>
-                    <option value="OMR">OMR mode</option>
-                  </select>
-                  <input
-                    type="number"
-                    value={mtTotalQs}
-                    onChange={(e) => setMtTotalQs(e.target.value)}
-                    placeholder="Total Qs"
-                    className="np-mono w-full rounded-[4px] border px-3 py-2 text-[13px] focus:outline-none"
-                    style={inputStyle}
-                  />
-                  <input
-                    type="number"
-                    value={mtDuration}
-                    onChange={(e) => setMtDuration(e.target.value)}
-                    placeholder="Minutes"
-                    className="np-mono w-full rounded-[4px] border px-3 py-2 text-[13px] focus:outline-none"
-                    style={inputStyle}
-                  />
-                  <input
-                    type="number"
-                    step="0.01"
-                    value={mtPosMarks}
-                    onChange={(e) => setMtPosMarks(e.target.value)}
-                    placeholder="+Marks"
-                    className="np-mono w-full rounded-[4px] border px-3 py-2 text-[13px] focus:outline-none"
-                    style={inputStyle}
-                  />
-                  <input
-                    type="number"
-                    step="0.01"
-                    value={mtNegMarks}
-                    onChange={(e) => setMtNegMarks(e.target.value)}
-                    placeholder="-Negative"
-                    className="np-mono col-span-2 w-full rounded-[4px] border px-3 py-2 text-[13px] focus:outline-none"
-                    style={inputStyle}
-                  />
-                </div>
-                <button
-                  type="submit"
-                  className="min-h-[40px] w-full rounded-[4px] px-4 py-2 text-[13px] font-medium"
-                  style={{ backgroundColor: tokens.primary, color: tokens.primaryText }}
-                >
-                  Save mock test
-                </button>
-              </div>
-            </form>
-
-            {/* Add Question Form */}
-            <form
-              onSubmit={handleAddMockQuestion}
-              className="space-y-3 rounded-[5px] border p-5 lg:col-span-7"
-              style={{ backgroundColor: tokens.sheet, borderColor: tokens.border }}
-            >
-              <h3 className="np-serif text-[20px] font-medium" style={{ color: tokens.text }}>
-                2. Add single question
-              </h3>
-              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                <select
-                  value={selectedTestId}
-                  onChange={(e) => setSelectedTestId(e.target.value)}
-                  className="w-full rounded-[4px] border px-3 py-2 text-[13px] focus:outline-none"
-                  style={inputStyle}
-                >
-                  <option value="">Select mock test...</option>
-                  {mockTestsList.map((t) => (
-                    <option key={t.id} value={t.id}>
-                      [{t.exam_code || t.exam_name || 'EXAM'}] {t.title} ({t.total_questions ?? 0} Qs)
-                    </option>
-                  ))}
-                </select>
-                <input
-                  type="text"
-                  value={qSection}
-                  onChange={(e) => setQSection(e.target.value)}
-                  placeholder="Section (e.g., Quant / Polity)"
-                  className="w-full rounded-[4px] border px-3 py-2 text-[13px] focus:outline-none"
-                  style={inputStyle}
-                />
-                <textarea
-                  rows={2}
-                  required
-                  value={qText}
-                  onChange={(e) => setQText(e.target.value)}
-                  placeholder="Question text..."
-                  className="w-full rounded-[4px] border px-3 py-2 text-[13px] focus:outline-none sm:col-span-2"
-                  style={inputStyle}
-                />
-                <input
-                  type="text"
-                  required
-                  value={qA}
-                  onChange={(e) => setQA(e.target.value)}
-                  placeholder="Option A"
-                  className="rounded-[4px] border px-3 py-2 text-[13px] focus:outline-none"
-                  style={inputStyle}
-                />
-                <input
-                  type="text"
-                  required
-                  value={qB}
-                  onChange={(e) => setQB(e.target.value)}
-                  placeholder="Option B"
-                  className="rounded-[4px] border px-3 py-2 text-[13px] focus:outline-none"
-                  style={inputStyle}
-                />
-                <input
-                  type="text"
-                  required
-                  value={qC}
-                  onChange={(e) => setQC(e.target.value)}
-                  placeholder="Option C"
-                  className="rounded-[4px] border px-3 py-2 text-[13px] focus:outline-none"
-                  style={inputStyle}
-                />
-                <input
-                  type="text"
-                  required
-                  value={qD}
-                  onChange={(e) => setQD(e.target.value)}
-                  placeholder="Option D"
-                  className="rounded-[4px] border px-3 py-2 text-[13px] focus:outline-none"
-                  style={inputStyle}
-                />
-                <select
-                  value={qCorrect}
-                  onChange={(e) => setQCorrect(e.target.value)}
-                  className="rounded-[4px] border px-3 py-2 text-[13px] focus:outline-none"
-                  style={inputStyle}
-                >
-                  <option value="A">Correct option: A</option>
-                  <option value="B">Correct option: B</option>
-                  <option value="C">Correct option: C</option>
-                  <option value="D">Correct option: D</option>
-                </select>
-                <input
-                  type="text"
-                  value={qExp}
-                  onChange={(e) => setQExp(e.target.value)}
-                  placeholder="Short explanation (optional)"
-                  className="rounded-[4px] border px-3 py-2 text-[13px] focus:outline-none"
-                  style={inputStyle}
-                />
-              </div>
-              <button
-                type="submit"
-                className="min-h-[40px] rounded-[4px] px-5 py-2 text-[13px] font-medium"
-                style={{ backgroundColor: tokens.text, color: tokens.bg }}
-              >
-                Add question to paper
-              </button>
-            </form>
-          </div>
-        </div>
-      ) : (
-        <div className="space-y-4">
-          {modError && (
-            <div
-              className="rounded-[4px] border p-3 text-[12.5px] font-medium"
-              style={{ backgroundColor: tokens.dangerWash, borderColor: tokens.danger, color: tokens.danger }}
-            >
-              {modError}
-            </div>
-          )}
-
-          <div className="flex flex-wrap gap-2">
-            {['ALL', 'Notes', 'PYQ', 'Syllabus'].map((t) => {
-              const active = typeFilter === t;
-              return (
-                <button
-                  key={t}
-                  type="button"
-                  onClick={() => setTypeFilter(t)}
-                  className="rounded-[4px] border px-3 py-1.5 text-[12.5px] font-medium transition-colors"
-                  style={{
-                    backgroundColor: active ? tokens.text : tokens.sheet,
-                    borderColor: active ? tokens.text : tokens.borderStrong,
-                    color: active ? tokens.bg : tokens.muted,
-                  }}
-                >
-                  {t === 'ALL' ? `All (${allMaterials.length})` : t}
-                </button>
-              );
-            })}
-          </div>
-
-          <div
-            className="overflow-x-auto rounded-[5px] border"
-            style={{ backgroundColor: tokens.sheet, borderColor: tokens.border }}
-          >
-            <table className="w-full min-w-[680px] border-collapse text-left text-[13px]">
-              <thead>
-                <tr
-                  className="np-mono border-b text-[10.5px] uppercase tracking-wider"
-                  style={{ backgroundColor: tokens.stone, borderColor: tokens.border, color: tokens.faint }}
-                >
-                  <th className="px-4 py-3 font-medium">Document &amp; contributor</th>
-                  <th className="px-3 py-3 font-medium">Type</th>
-                  <th className="px-3 py-3 font-medium">Branch &middot; Sem</th>
-                  <th className="px-3 py-3 font-medium">Status</th>
-                  <th className="px-4 py-3 text-right font-medium">Actions</th>
-                </tr>
-              </thead>
-              <tbody>
-                {loadingTable ? (
-                  <tr>
-                    <td colSpan={5} className="px-4 py-8 text-center text-[13px]" style={{ color: tokens.muted }}>
-                      Loading published documents...
-                    </td>
-                  </tr>
-                ) : displayedRows.length === 0 ? (
-                  <tr>
-                    <td colSpan={5} className="px-4 py-8 text-center text-[13px]" style={{ color: tokens.faint }}>
-                      No documents found in this filter.
-                    </td>
-                  </tr>
-                ) : (
-                  displayedRows.map((row) => {
-                    const busy = actionLoadingId === row.id;
-                    const confirming = confirmDeleteId === row.id;
-                    return (
-                      <tr key={row.id} className="np-ledger-row border-t" style={{ borderColor: tokens.border }}>
-                        <td className="px-4 py-3">
-                          <div className="font-medium" style={{ color: tokens.text }}>{row.title}</div>
-                          <div className="text-[11.5px]" style={{ color: tokens.faint }}>
-                            {row.uploader_name || 'Anonymous'} &middot; {row.file_size || 'PDF'} &middot; {row.year}
-                          </div>
-                        </td>
-                        <td className="px-3 py-3">
-                          <span
-                            className="np-mono text-[10.5px] font-semibold uppercase tracking-wider"
-                            style={{ color: getDocTypeInk(row.doc_type, tokens) }}
-                          >
-                            {row.doc_type}
-                          </span>
-                        </td>
-                        <td className="np-mono np-tnum px-3 py-3 text-[12px]" style={{ color: tokens.muted }}>
-                          {row.branch} &middot; {row.semester}
-                        </td>
-                        <td className="px-3 py-3">
-                          <span className="np-mono text-[10.5px] font-medium uppercase" style={{ color: tokens.success }}>
-                            Live
-                          </span>
-                        </td>
-                        <td className="whitespace-nowrap px-4 py-3 text-right">
-                          <button
-                            type="button"
-                            onClick={() => setPreviewItem(row)}
-                            className="rounded-[3px] px-2.5 py-1 text-[12px] font-medium transition-colors"
-                            style={{ color: tokens.muted }}
-                          >
-                            Preview
-                          </button>
-
-                          {confirming ? (
-                            <span className="ml-1.5 inline-flex items-center gap-1.5">
-                              <button
-                                type="button"
-                                disabled={busy}
-                                onClick={() => handleConfirmDelete(row)}
-                                className="rounded-[3px] px-2.5 py-1 text-[12px] font-medium text-white disabled:opacity-50"
-                                style={{ backgroundColor: tokens.dangerSolid }}
-                              >
-                                {busy ? 'Deleting...' : 'Confirm'}
-                              </button>
-                              <button
-                                type="button"
-                                disabled={busy}
-                                onClick={() => setConfirmDeleteId(null)}
-                                className="rounded-[3px] border px-2 py-1 text-[12px]"
-                                style={{ borderColor: tokens.borderStrong, color: tokens.text }}
-                              >
-                                Cancel
-                              </button>
-                            </span>
-                          ) : (
-                            <button
-                              type="button"
-                              disabled={busy}
-                              onClick={() => setConfirmDeleteId(row.id)}
-                              className="ml-1.5 rounded-[3px] px-2.5 py-1 text-[12px] font-medium transition-colors"
-                              style={{ color: tokens.danger }}
-                            >
-                              Remove
-                            </button>
-                          )}
-                        </td>
-                      </tr>
-                    );
-                  })
-                )}
-              </tbody>
-            </table>
-          </div>
-        </div>
-      )}
-
-      <PdfPreviewModal
-        item={previewItem}
-        onClose={() => setPreviewItem(null)}
-        onNotify={onNotify}
-        tokens={tokens}
-      />
-    </div>
-  );
-}
-
-// ============================================================================
-// 6. MAIN APPLICATION SHELL (Calm Archival Stationery Edition)
-// ============================================================================
-export default function NotesPYQ() {
-  const initialDocParam =
-    typeof window !== 'undefined'
-      ? new URLSearchParams(window.location.search).get('doc')
-      : null;
-
-  // Load Google Fonts cleanly once without requiring index.html edits
-  useEffect(() => {
-    if (typeof document === 'undefined' || document.getElementById(FONT_LINK_ID)) return;
-    const link = document.createElement('link');
-    link.id = FONT_LINK_ID;
-    link.rel = 'stylesheet';
-    link.href =
-      'https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=Newsreader:ital,opsz,wght@0,6..72,400;0,6..72,500;0,6..72,600;1,6..72,400&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap';
-    document.head.appendChild(link);
-  }, []);
-
-  // Persisted stationery ink & paper/lamp mode (defaults to daylight archival cotton paper)
-  const [inkColor, setInkColor] = useState(() => {
-    try {
-      const saved = localStorage.getItem(THEME_INK_STORAGE_KEY);
-      return saved && INK_PRESETS[saved] ? saved : 'cobalt';
-    } catch {
-      return 'cobalt';
-    }
-  });
-
-  const [themeMode, setThemeMode] = useState(() => {
-    try {
-      const saved = localStorage.getItem(THEME_MODE_STORAGE_KEY);
-      return saved === 'dark' || saved === 'light' ? saved : 'light';
-    } catch {
-      return 'light';
-    }
-  });
-
-  // Persisted student bookmarks for revision
-  const [savedIds, setSavedIds] = useState(() => {
-    try {
-      const raw = JSON.parse(localStorage.getItem(SAVED_DOCS_STORAGE_KEY) || '[]');
-      return Array.isArray(raw) ? raw.map(String) : [];
-    } catch {
-      return [];
-    }
-  });
-
-  const tokens = useMemo(() => getThemeTokens(inkColor, themeMode), [inkColor, themeMode]);
-
-  useEffect(() => {
-    try {
-      localStorage.setItem(THEME_INK_STORAGE_KEY, inkColor);
-    } catch {
-      // Ignore storage errors
-    }
-  }, [inkColor]);
-
-  useEffect(() => {
-    try {
-      localStorage.setItem(THEME_MODE_STORAGE_KEY, themeMode);
-    } catch {
-      // Ignore storage errors
-    }
-  }, [themeMode]);
-
-  useEffect(() => {
-    try {
-      localStorage.setItem(SAVED_DOCS_STORAGE_KEY, JSON.stringify(savedIds));
-    } catch {
-      // Ignore storage errors
-    }
-  }, [savedIds]);
-
-  // Expose CSS variables on :root for child components and scoped styles
-  useEffect(() => {
-    const root = document.documentElement;
-    root.style.setProperty('--np-mode', tokens.mode);
-    root.style.setProperty('--np-bg', tokens.bg);
-    root.style.setProperty('--np-bg-gradient', tokens.bgGradient);
-    root.style.setProperty('--np-surface', tokens.sheet);
-    root.style.setProperty('--np-surface-glass', tokens.sheet);
-    root.style.setProperty('--np-surface-subtle', tokens.stone);
-    root.style.setProperty('--np-input-bg', tokens.inputBg);
-    root.style.setProperty('--np-nav-bg', tokens.navBg);
-    root.style.setProperty('--np-border', tokens.border);
-    root.style.setProperty('--np-border-strong', tokens.borderStrong);
-    root.style.setProperty('--np-text', tokens.text);
-    root.style.setProperty('--np-muted', tokens.muted);
-    root.style.setProperty('--np-subtle-text', tokens.faint);
-    root.style.setProperty('--np-primary', tokens.primary);
-    root.style.setProperty('--np-primary-hover', tokens.primaryHover);
-    root.style.setProperty('--np-primary-text', tokens.primaryText);
-    root.style.setProperty('--np-primary-ink', tokens.primaryInk);
-    root.style.setProperty('--np-accent', tokens.accent);
-    root.style.setProperty('--np-accent-text', tokens.accentText);
-    root.style.setProperty('--np-shadow', tokens.shadow);
-  }, [tokens]);
-
-  const [showSharedBanner, setShowSharedBanner] = useState(Boolean(initialDocParam));
-  const [activeTab, setActiveTab] = useState('Home'); // Home | Library | CBT Mocks | Virtual OMR | Upload | Admin
-
-  // Data state
-  const [materials, setMaterials] = useState([]);
-  const [loadingMaterials, setLoadingMaterials] = useState(true);
-  const [fetchError, setFetchError] = useState('');
-
-  // Library filters & layout
-  const [homeSearch, setHomeSearch] = useState('');
-  const [searchQuery, setSearchQuery] = useState('');
-  const [libDocType, setLibDocType] = useState('ALL'); // ALL | Notes | PYQ | Syllabus
-  const [branchFilter, setBranchFilter] = useState('');
-  const [semesterFilter, setSemesterFilter] = useState('');
-  const [subjectFilter, setSubjectFilter] = useState('');
-  const [yearFilter, setYearFilter] = useState('');
-  const [savedOnly, setSavedOnly] = useState(false);
-  const [libraryLayout, setLibraryLayout] = useState('list'); // list | grid
-  const [mobileFiltersOpen, setMobileFiltersOpen] = useState(false);
-
-  // Modals, Toast & Admin RAM session
-  const [selectedPdf, setSelectedPdf] = useState(null);
-  const [shareItem, setShareItem] = useState(null);
-  const [downloadingId, setDownloadingId] = useState(null);
-  const [adminSession, setAdminSession] = useState(null);
-  const [idleSecondsLeft, setIdleSecondsLeft] = useState(ADMIN_IDLE_TIMEOUT_SEC);
-  const [toast, setToast] = useState(null);
-  const toastTimerRef = useRef(null);
-
-  const showToast = useCallback((message, type = 'info') => {
-    setToast({ message, type });
-    if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
-    toastTimerRef.current = setTimeout(() => setToast(null), 3200);
-  }, []);
-
-  useEffect(() => () => {
-    if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
-  }, []);
-
-  // Keyboard Escape closes open reader/share modals cleanly
-  useEffect(() => {
-    const onKeyDown = (e) => {
-      if (e.key === 'Escape') {
-        setSelectedPdf(null);
-        setShareItem(null);
-      }
-    };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, []);
-
-  const toggleSaveDoc = useCallback(
-    (item) => {
-      const idStr = String(item.id);
-      setSavedIds((prev) => {
-        const exists = prev.includes(idStr);
-        const next = exists ? prev.filter((x) => x !== idStr) : [idStr, ...prev];
-        showToast(exists ? 'Removed from saved list.' : `Saved “${item.title}” for revision.`);
-        return next;
-      });
-    },
-    [showToast]
-  );
-
-  const handleCardDownload = async (item) => {
-    if (downloadingId === item.id) return;
-    setDownloadingId(item.id);
-    try {
-      await forceDownloadPdf(item.file_url, item.title, item.doc_type, item.year, showToast);
-    } finally {
-      setDownloadingId(null);
-    }
-  };
-
-  const forceLogoutAdmin = async () => {
-    purgeStoredAuthTokens();
-    setAdminSession(null);
-    setIdleSecondsLeft(ADMIN_IDLE_TIMEOUT_SEC);
-    try {
-      await supabase.auth.signOut({ scope: 'local' });
-    } catch {
-      // Ignore network sign-out errors
-    }
-  };
-
-  const fetchLiveMaterials = async () => {
-    setLoadingMaterials(true);
-    setFetchError('');
-    try {
-      const { data, error } = await supabase
-        .from('materials')
-        .select('*')
-        .eq('status', 'APPROVED')
-        .order('created_at', { ascending: false });
-
-      if (error) {
-        setFetchError(error.message);
-      } else {
-        const list = (data || []).filter((item) => isSafeStorageUrl(item.file_url));
-        setMaterials(list);
-
-        if (initialDocParam) {
-          const matched = list.find((m) => String(m.id) === String(initialDocParam));
-          if (matched) setSelectedPdf(matched);
-        }
-      }
-    } catch (err) {
-      setFetchError(err?.message || 'Unable to connect to Supabase.');
-    }
-    setLoadingMaterials(false);
-  };
-
-  useEffect(() => {
-    purgeStoredAuthTokens();
-    supabase.auth.signOut({ scope: 'local' }).catch(() => {});
-    setAdminSession(null);
-
-    fetchLiveMaterials();
-
-    const { data: authData } = supabase.auth.onAuthStateChange((event, session) => {
-      if (event === 'SIGNED_IN' && session) {
-        const userEmail = (session.user?.email || '').toLowerCase();
-        if (ALLOWED_ADMIN_EMAIL && userEmail !== ALLOWED_ADMIN_EMAIL) {
-          forceLogoutAdmin();
-          return;
-        }
-        setAdminSession(session);
-        setIdleSecondsLeft(ADMIN_IDLE_TIMEOUT_SEC);
-      } else if (event === 'SIGNED_OUT') {
-        purgeStoredAuthTokens();
-        setAdminSession(null);
-      }
-    });
-
-    const handlePageExit = () => {
-      purgeStoredAuthTokens();
-      supabase.auth.signOut({ scope: 'local' }).catch(() => {});
-    };
-
-    window.addEventListener('beforeunload', handlePageExit);
-    window.addEventListener('pagehide', handlePageExit);
-
-    return () => {
-      authData?.subscription?.unsubscribe();
-      window.removeEventListener('beforeunload', handlePageExit);
-      window.removeEventListener('pagehide', handlePageExit);
-    };
-  }, []);
-
-  useEffect(() => {
-    if (!adminSession) return undefined;
-
-    const resetIdleTimer = () => setIdleSecondsLeft(ADMIN_IDLE_TIMEOUT_SEC);
-    const activityEvents = ['mousedown', 'keydown', 'touchstart', 'scroll'];
-    activityEvents.forEach((evt) =>
-      window.addEventListener(evt, resetIdleTimer, { passive: true })
-    );
-
-    const interval = setInterval(() => {
-      setIdleSecondsLeft((prev) => {
-        if (prev <= 1) {
-          forceLogoutAdmin();
-          return ADMIN_IDLE_TIMEOUT_SEC;
-        }
-        return prev - 1;
-      });
-    }, 1000);
-
-    return () => {
-      activityEvents.forEach((evt) => window.removeEventListener(evt, resetIdleTimer));
-      clearInterval(interval);
-    };
-  }, [adminSession]);
-
-  // Unified tab router (supports StudyChatbot calling Notes / PYQs / Syllabus directly)
-  const navigateTab = useCallback((rawTab, options = {}) => {
-    if (rawTab === 'Notes') {
-      setLibDocType('Notes');
-      setSavedOnly(false);
-      setActiveTab('Library');
-    } else if (rawTab === 'PYQs' || rawTab === 'PYQ') {
-      setLibDocType('PYQ');
-      setSavedOnly(false);
-      setActiveTab('Library');
-    } else if (rawTab === 'Syllabus') {
-      setLibDocType('Syllabus');
-      setSavedOnly(false);
-      setActiveTab('Library');
-    } else if (rawTab === 'Library') {
-      if (options.savedOnly !== undefined) setSavedOnly(Boolean(options.savedOnly));
-      if (options.docType) setLibDocType(options.docType);
-      if (typeof options.search === 'string') setSearchQuery(options.search);
-      setActiveTab('Library');
-    } else {
-      setActiveTab(rawTab);
-    }
-    window.scrollTo({ top: 0, behavior: 'smooth' });
-  }, []);
-
-  const availableSubjects = useMemo(() => {
-    const set = new Set(materials.map((m) => m.subject).filter(Boolean));
-    return Array.from(set).sort();
-  }, [materials]);
-
-  const popularSubjects = useMemo(() => {
-    if (availableSubjects.length >= 3) return availableSubjects.slice(0, 3);
-    return ['Operating Systems', 'DBMS', 'Mathematics'];
-  }, [availableSubjects]);
-
-  const libraryCounts = useMemo(() => {
-    let notes = 0;
-    let pyqs = 0;
-    let syllabus = 0;
-    materials.forEach((m) => {
-      if (m.doc_type === 'Notes') notes += 1;
-      else if (m.doc_type === 'PYQ') pyqs += 1;
-      else if (m.doc_type === 'Syllabus') syllabus += 1;
-    });
-    return { all: materials.length, notes, pyqs, syllabus };
-  }, [materials]);
-
-  const savedDocuments = useMemo(() => {
-    return materials.filter((m) => savedIds.includes(String(m.id)));
-  }, [materials, savedIds]);
-
-  const filteredMaterials = useMemo(() => {
-    return materials.filter((item) => {
-      if (libDocType !== 'ALL' && item.doc_type !== libDocType) return false;
-      if (branchFilter && item.branch !== branchFilter) return false;
-      if (semesterFilter && item.semester !== semesterFilter) return false;
-      if (subjectFilter && item.subject !== subjectFilter) return false;
-      if (yearFilter && String(item.year) !== yearFilter) return false;
-      if (savedOnly && !savedIds.includes(String(item.id))) return false;
-
-      if (searchQuery.trim() !== '') {
-        const q = searchQuery.toLowerCase();
-        const hay = `${item.title} ${item.doc_type} ${item.subject} ${item.branch} ${item.semester} ${item.year} ${item.uploader_name || ''}`.toLowerCase();
-        if (!hay.includes(q)) return false;
-      }
-      return true;
-    });
-  }, [materials, libDocType, branchFilter, semesterFilter, subjectFilter, yearFilter, savedOnly, savedIds, searchQuery]);
-
-  const resetFilters = () => {
-    setLibDocType('ALL');
-    setSearchQuery('');
-    setBranchFilter('');
-    setSemesterFilter('');
-    setSubjectFilter('');
-    setYearFilter('');
-    setSavedOnly(false);
-  };
-
-  const handleHomeSearchSubmit = (e) => {
-    e.preventDefault();
-    navigateTab('Library', { search: homeSearch.trim(), docType: 'ALL', savedOnly: false });
-  };
-
-  const selectStyle = {
-    backgroundColor: tokens.sheet,
-    borderColor: tokens.borderStrong,
-    color: tokens.text,
-  };
-
-  const DESKTOP_NAV = [
-    { id: 'Home', label: 'Home' },
-    { id: 'Library', label: 'Library' },
-    { id: 'CBT Mocks', label: 'Mock Tests' },
-    { id: 'Virtual OMR', label: 'OMR Desk' },
-    { id: 'Upload', label: 'Contribute' },
-  ];
-
-  return (
-    <div
-      className="np-sans flex min-h-screen flex-col transition-colors duration-200"
-      style={{ backgroundColor: tokens.bg, color: tokens.text }}
-    >
-      {/* Scoped Editorial Stationery Styles */}
-      <style>{`
-        .np-serif { font-family: 'Newsreader', Georgia, serif; }
-        .np-sans { font-family: 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, sans-serif; }
-        .np-mono { font-family: 'IBM Plex Mono', ui-monospace, monospace; }
-        .np-tnum { font-variant-numeric: tabular-nums; }
-
-        .np-masthead {
-          background-image: radial-gradient(${tokens.isDark ? 'rgba(242,239,232,0.03)' : 'rgba(26,25,22,0.025)'} 1px, transparent 0);
-          background-size: 14px 14px;
-        }
-
-        .np-nav-link {
-          position: relative;
-          transition: color 0.16s cubic-bezier(0.22, 1, 0.36, 1);
-        }
-        .np-nav-link::after {
-          content: '';
-          position: absolute;
-          left: 0;
-          right: 0;
-          bottom: -1px;
-          height: 2px;
-          background-color: var(--np-primary);
-          transform: scaleX(0);
-          transform-origin: left;
-          transition: transform 0.2s cubic-bezier(0.22, 1, 0.36, 1);
-        }
-        .np-nav-link.is-active {
-          color: var(--np-text);
-          font-weight: 600;
-        }
-        .np-nav-link.is-active::after {
-          transform: scaleX(1);
-        }
-
-        .np-ledger-row {
-          transition: background-color 0.14s ease;
-        }
-        .np-ledger-row:hover {
-          background-color: var(--np-surface-subtle);
-        }
-
-        @keyframes npViewFade {
-          from { opacity: 0; transform: translateY(5px); }
-          to { opacity: 1; transform: translateY(0); }
-        }
-        .np-view-enter {
-          animation: npViewFade 0.22s cubic-bezier(0.22, 1, 0.36, 1) forwards;
-        }
-
-        @keyframes npPulseInk {
-          0%, 100% { opacity: 0.45; }
-          50% { opacity: 0.85; }
-        }
-        .np-skeleton {
-          background-color: var(--np-border);
-          animation: npPulseInk 1.35s ease-in-out infinite;
-          border-radius: 3px;
-        }
-
-        .np-sans button:focus-visible,
-        .np-sans a:focus-visible,
-        .np-sans input:focus-visible,
-        .np-sans select:focus-visible,
-        .np-sans textarea:focus-visible {
-          outline: 2px solid var(--np-primary);
-          outline-offset: 2px;
-        }
-
-        .np-sans input::placeholder,
-        .np-sans textarea::placeholder {
-          color: var(--np-subtle-text);
-          opacity: 1;
-        }
-
-        @media (prefers-reduced-motion: reduce) {
-          .np-view-enter, .np-skeleton { animation: none !important; }
-          * { transition-duration: 0.01ms !important; }
-        }
-      `}</style>
-
-      {/* ==================================================================
-          STICKY ARCHIVAL MASTHEAD HEADER
-          ================================================================== */}
-      <header
-        className="np-masthead sticky top-0 z-30 border-b backdrop-blur-sm"
-        style={{ backgroundColor: tokens.navBg, borderColor: tokens.border }}
-      >
-        <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8">
-          <div className="flex h-16 items-center justify-between gap-3">
-            {/* Brand Wordmark */}
-            <button
-              type="button"
-              onClick={() => navigateTab('Home')}
-              className="flex shrink-0 items-center gap-2.5 text-left"
-              aria-label="NotesPYQ Home"
-            >
-              <span
-                className="flex h-7 w-7 shrink-0 items-center justify-center rounded-[4px]"
-                style={{ backgroundColor: tokens.text, color: tokens.bg }}
-              >
-                <NotebookMark />
-              </span>
-              <span className="flex items-baseline gap-1.5">
-                <span className="np-serif text-[23px] font-semibold leading-none tracking-tight" style={{ color: tokens.text }}>
-                  Notes<em className="italic" style={{ color: tokens.danger }}>PYQ</em>
-                </span>
-                <span
-                  className="np-mono hidden border-l pl-2 text-[10.5px] uppercase tracking-wider lg:inline"
-                  style={{ borderColor: tokens.border, color: tokens.faint }}
-                >
-                  Student Archive
-                </span>
-              </span>
-            </button>
-
-            {/* Primary Navigation (Desktop Underline Links) */}
-            <nav className="hidden h-full items-center gap-6 md:flex" aria-label="Primary navigation">
-              {DESKTOP_NAV.map((item) => {
-                const isActive = activeTab === item.id;
-                return (
-                  <button
-                    key={item.id}
-                    type="button"
-                    onClick={() => navigateTab(item.id)}
-                    className={`np-nav-link h-full text-[13.5px] font-medium ${isActive ? 'is-active' : ''}`}
-                    style={{ color: isActive ? tokens.text : tokens.muted }}
-                  >
-                    {item.label}
-                  </button>
-                );
-              })}
-            </nav>
-
-            {/* Right Utility Controls */}
-            <div className="flex shrink-0 items-center gap-2">
-              <button
-                type="button"
-                onClick={() => navigateTab('Library', { savedOnly: true, docType: 'ALL' })}
-                className="hidden items-center gap-1.5 rounded-[4px] px-2 py-1.5 text-[12.5px] font-medium transition-colors sm:inline-flex"
-                style={{ color: tokens.muted }}
-                title="View bookmarked study papers"
-              >
-                <BookmarkIcon filled={savedIds.length > 0} />
-                <span>Saved</span>
-                <span className="np-mono np-tnum text-[11px]" style={{ color: tokens.faint }}>
-                  ({savedIds.length})
-                </span>
-              </button>
-
-              <StationeryThemeMenu
-                inkColor={inkColor}
-                themeMode={themeMode}
-                onChangeInk={setInkColor}
-                onToggleMode={() => setThemeMode((prev) => (prev === 'dark' ? 'light' : 'dark'))}
-                tokens={tokens}
-              />
-
-              <button
-                type="button"
-                onClick={() => navigateTab('Admin')}
-                className="rounded-[4px] px-2 py-1.5 text-[12.5px] font-medium transition-colors"
-                style={{ color: activeTab === 'Admin' ? tokens.text : tokens.muted }}
-              >
-                {adminSession ? 'Admin •' : 'Admin'}
-              </button>
-
-              <button
-                type="button"
-                onClick={() => navigateTab('Upload')}
-                className="hidden min-h-[36px] items-center rounded-[4px] px-3.5 py-1.5 text-[13px] font-medium transition-colors sm:inline-flex"
-                style={{ backgroundColor: tokens.primary, color: tokens.primaryText }}
-              >
-                Upload PDF
-              </button>
-            </div>
-          </div>
-        </div>
-      </header>
-
-      {/* ==================================================================
-          MAIN WORKSPACE (Generous bottom clearance for mobile bottom bar)
-          ================================================================== */}
-      <main className="mx-auto w-full max-w-7xl flex-1 px-4 pb-28 pt-7 sm:px-6 sm:pt-10 md:pb-16 lg:px-8">
-        {showSharedBanner && (
-          <div className="relative mb-6">
-            <button
-              type="button"
-              onClick={() => setShowSharedBanner(false)}
-              aria-label="Dismiss banner"
-              className="absolute right-3 top-3 z-10 rounded-[3px] border px-2 py-0.5 text-[11px] font-medium"
-              style={{ backgroundColor: tokens.sheet, borderColor: tokens.border, color: tokens.muted }}
-            >
-              Dismiss
-            </button>
-            <PromoBannerCard compact tokens={tokens} />
-          </div>
-        )}
-
-        {/* ----------------------------------------------------------------
-            VIEW: HOME — ASYMMETRICAL 8 / 4 EDITORIAL FRONT PAGE
-            ---------------------------------------------------------------- */}
-        {activeTab === 'Home' && (
-          <div className="np-view-enter space-y-12">
-            <div className="grid grid-cols-1 items-start gap-8 lg:grid-cols-12 lg:gap-10">
-              {/* Left Column (8 Cols): Opening + Search + Recent Archive Ledger */}
-              <div className="space-y-6 lg:col-span-8">
-                <div className="max-w-2xl space-y-3">
-                  <p className="np-mono text-[11.5px] uppercase tracking-[0.12em]" style={{ color: tokens.faint }}>
-                    {formatTodayDateline()} &nbsp;&middot;&nbsp; UP &amp; All-India Exam Archive
-                  </p>
-                  <h1
-                    className="np-serif text-[32px] font-medium leading-[1.14] tracking-[-0.02em] sm:text-[42px]"
-                    style={{ color: tokens.text }}
-                  >
-                    Clean notes, previous year papers, and{' '}
-                    <em className="font-normal italic" style={{ color: tokens.primaryInk }}>
-                      real exam practice
-                    </em>{' '}
-                    without the clutter.
-                  </h1>
-                  <p className="max-w-[60ch] text-[15px] leading-relaxed" style={{ color: tokens.muted }}>
-                    Built for diploma, university, and government-exam aspirants who want fast PDFs, authentic bilingual CBT tests, and calm revision tools — free and ad-free.
-                  </p>
-                </div>
-
-                {/* Single-Row Grounded Search Bar */}
-                <form onSubmit={handleHomeSearchSubmit} className="max-w-2xl">
-                  <label htmlFor="home-archive-search" className="sr-only">
-                    Search notes, PYQs, syllabus or mock tests
-                  </label>
-                  <div
-                    className="flex items-stretch rounded-[5px] border transition-colors"
-                    style={{ backgroundColor: tokens.sheet, borderColor: tokens.borderStrong }}
-                  >
-                    <div className="flex items-center pl-3.5 pr-2" style={{ color: tokens.faint }}>
-                      <SearchIcon />
-                    </div>
-                    <input
-                      id="home-archive-search"
-                      type="text"
-                      value={homeSearch}
-                      onChange={(e) => setHomeSearch(e.target.value)}
-                      placeholder="Search subject, branch, exam or year (e.g., Operating Systems, DBMS)..."
-                      className="min-w-0 flex-1 bg-transparent py-3 pr-3 text-[14px] focus:outline-none"
-                      style={{ color: tokens.text }}
-                    />
-                    <button
-                      type="submit"
-                      className="shrink-0 rounded-r-[4px] px-4 text-[13px] font-medium transition-colors sm:px-5"
-                      style={{ backgroundColor: tokens.text, color: tokens.bg }}
-                    >
-                      Search
-                    </button>
-                  </div>
-
-                  {/* Quiet Text Quick-Search Links */}
-                  <div className="mt-2.5 flex flex-wrap items-center gap-x-4 gap-y-1.5 text-[12.5px]" style={{ color: tokens.muted }}>
-                    <span className="np-mono text-[10.5px] uppercase tracking-wider" style={{ color: tokens.faint }}>
-                      Popular:
-                    </span>
-                    {popularSubjects.map((subj) => (
-                      <button
-                        key={subj}
-                        type="button"
-                        onClick={() => navigateTab('Library', { search: subj, docType: 'ALL', savedOnly: false })}
-                        className="underline decoration-1 underline-offset-4 transition-colors"
-                        style={{ textDecorationColor: tokens.borderStrong }}
-                      >
-                        {subj}
-                      </button>
-                    ))}
-                    <button
-                      type="button"
-                      onClick={() => navigateTab('CBT Mocks')}
-                      className="underline decoration-1 underline-offset-4 transition-colors"
-                      style={{ color: tokens.danger, textDecorationColor: tokens.danger }}
-                    >
-                      CBT Mock Tests
-                    </button>
-                  </div>
-                </form>
-
-                {/* Recently Filed Papers Ledger */}
-                <div className="pt-3">
-                  <div
-                    className="mb-1 flex items-end justify-between gap-3 border-b pb-2.5"
-                    style={{ borderColor: tokens.text }}
-                  >
-                    <div>
-                      <h2 className="np-serif text-[22px] font-medium" style={{ color: tokens.text }}>
-                        Recently filed papers
-                      </h2>
-                      <p className="text-[12.5px]" style={{ color: tokens.muted }}>
-                        Verified student uploads &amp; previous-year question sets
-                      </p>
-                    </div>
-                    <button
-                      type="button"
-                      onClick={() => navigateTab('Library', { docType: 'ALL', savedOnly: false, search: '' })}
-                      className="shrink-0 text-[13px] font-medium"
-                      style={{ color: tokens.primaryInk }}
-                    >
-                      Browse all{' '}
-                      <span className="np-mono np-tnum">{loadingMaterials ? '—' : materials.length}</span> →
-                    </button>
-                  </div>
-
-                  {fetchError && (
-                    <div
-                      className="my-3 rounded-[4px] border p-3.5 text-[12.5px] font-medium"
-                      style={{ backgroundColor: tokens.dangerWash, borderColor: tokens.danger, color: tokens.danger }}
-                    >
-                      Could not load materials: {fetchError}
-                    </div>
-                  )}
-
-                  {loadingMaterials ? (
-                    <div
-                      className="divide-y rounded-b-[5px] border-x border-b"
-                      style={{ backgroundColor: tokens.sheet, borderColor: tokens.border }}
-                    >
-                      {Array.from({ length: 5 }).map((_, i) => (
-                        <div key={i} className="flex items-center justify-between gap-4 px-4 py-3.5" style={{ borderColor: tokens.border }}>
-                          <div className="flex-1 space-y-2">
-                            <div className="np-skeleton h-2.5 w-32" />
-                            <div className="np-skeleton h-4 w-3/4" />
-                          </div>
-                          <div className="np-skeleton h-6 w-14" />
-                        </div>
-                      ))}
-                    </div>
-                  ) : materials.length === 0 ? (
-                    <div
-                      className="rounded-b-[5px] border-x border-b px-6 py-10 text-center"
-                      style={{ backgroundColor: tokens.sheet, borderColor: tokens.border }}
-                    >
-                      <p className="np-serif text-[20px] font-medium" style={{ color: tokens.text }}>
-                        No papers filed yet.
-                      </p>
-                      <p className="mt-1 text-[13px]" style={{ color: tokens.muted }}>
-                        Upload the first clean PDF note or question paper to get the archive started.
-                      </p>
-                      <button
-                        type="button"
-                        onClick={() => navigateTab('Upload')}
-                        className="mt-4 min-h-[38px] rounded-[4px] px-4 py-2 text-[13px] font-medium"
-                        style={{ backgroundColor: tokens.primary, color: tokens.primaryText }}
-                      >
-                        Upload PDF
-                      </button>
-                    </div>
-                  ) : (
-                    <div
-                      className="divide-y rounded-b-[5px] border-x border-b"
-                      style={{ backgroundColor: tokens.sheet, borderColor: tokens.border }}
-                    >
-                      {materials.slice(0, 6).map((item) => {
-                        const isSaved = savedIds.includes(String(item.id));
-                        return (
-                          <div
-                            key={item.id}
-                            className="np-ledger-row flex items-center justify-between gap-3 px-4 py-3.5"
-                            style={{ borderColor: tokens.border }}
-                          >
-                            <button
-                              type="button"
-                              onClick={() => setSelectedPdf(item)}
-                              className="min-w-0 flex-1 text-left"
-                            >
-                              <div className="np-mono np-tnum mb-0.5 flex flex-wrap items-center gap-1.5 text-[11px]">
-                                <span
-                                  className="font-semibold uppercase tracking-wider"
-                                  style={{ color: getDocTypeInk(item.doc_type, tokens) }}
-                                >
-                                  {item.doc_type}
-                                </span>
-                                <span style={{ color: tokens.borderStrong }}>&middot;</span>
-                                <span style={{ color: tokens.faint }}>
-                                  {item.branch} &middot; {item.semester} Sem &middot; {item.year}
-                                </span>
-                              </div>
-                              <div className="truncate text-[14px] font-medium" style={{ color: tokens.text }}>
-                                {item.title}
-                              </div>
-                            </button>
-
-                            <div className="flex shrink-0 items-center gap-1.5">
-                              <span className="np-mono np-tnum hidden text-[11px] sm:inline" style={{ color: tokens.faint }}>
-                                {item.file_size || 'PDF'}
-                              </span>
-                              <button
-                                type="button"
-                                onClick={() => toggleSaveDoc(item)}
-                                aria-label={isSaved ? 'Remove bookmark' : 'Save for revision'}
-                                className="rounded-[4px] p-2 transition-colors"
-                                style={{ color: isSaved ? tokens.primaryInk : tokens.faint }}
-                              >
-                                <BookmarkIcon filled={isSaved} />
-                              </button>
-                            </div>
-                          </div>
-                        );
-                      })}
-                    </div>
-                  )}
-                </div>
-              </div>
-
-              {/* Right Column (4 Cols): Study Desk Sidebar */}
-              <aside
-                className="space-y-6 lg:col-span-4 lg:border-l lg:pl-8"
-                style={{ borderColor: tokens.border }}
-              >
-                {/* On Your Desk Summary Box */}
-                <div
-                  className="space-y-4 rounded-[5px] border p-5"
-                  style={{ backgroundColor: tokens.sheet, borderColor: tokens.border }}
-                >
-                  <div className="np-mono flex items-center justify-between text-[10.5px] uppercase tracking-wider">
-                    <span className="font-medium" style={{ color: tokens.primaryInk }}>On your desk</span>
-                    <span style={{ color: tokens.faint }}>Live archive</span>
-                  </div>
-
-                  <div>
-                    <h3 className="np-serif text-[19px] font-medium leading-snug" style={{ color: tokens.text }}>
-                      Ready for focused exam practice
-                    </h3>
-                    <p className="mt-1 text-[12.5px]" style={{ color: tokens.muted }}>
-                      Jump directly into uploaded bilingual CBT mocks or simulate offline bubbling.
-                    </p>
-                  </div>
-
-                  <div className="grid grid-cols-3 gap-2 border-y py-3 text-center" style={{ borderColor: tokens.border }}>
-                    <div>
-                      <div className="np-serif np-tnum text-[19px] font-medium" style={{ color: tokens.text }}>
-                        {loadingMaterials ? '—' : libraryCounts.notes}
-                      </div>
-                      <div className="np-mono text-[10px] uppercase" style={{ color: tokens.faint }}>Notes</div>
-                    </div>
-                    <div className="border-x" style={{ borderColor: tokens.border }}>
-                      <div className="np-serif np-tnum text-[19px] font-medium" style={{ color: tokens.text }}>
-                        {loadingMaterials ? '—' : libraryCounts.pyqs}
-                      </div>
-                      <div className="np-mono text-[10px] uppercase" style={{ color: tokens.faint }}>PYQs</div>
-                    </div>
-                    <div>
-                      <div className="np-serif np-tnum text-[19px] font-medium" style={{ color: tokens.text }}>
-                        {loadingMaterials ? '—' : libraryCounts.syllabus}
-                      </div>
-                      <div className="np-mono text-[10px] uppercase" style={{ color: tokens.faint }}>Syllabus</div>
-                    </div>
-                  </div>
-
-                  <div className="flex items-center gap-2">
-                    <button
-                      type="button"
-                      onClick={() => navigateTab('CBT Mocks')}
-                      className="min-h-[40px] flex-1 rounded-[4px] px-3 py-2 text-[13px] font-medium transition-colors"
-                      style={{ backgroundColor: tokens.primary, color: tokens.primaryText }}
-                    >
-                      Start practice →
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => navigateTab('Virtual OMR')}
-                      className="min-h-[40px] rounded-[4px] border px-3.5 py-2 text-[12.5px] font-medium transition-colors"
-                      style={{ backgroundColor: tokens.bg, borderColor: tokens.borderStrong, color: tokens.text }}
-                    >
-                      OMR
-                    </button>
-                  </div>
-                </div>
-
-                {/* Exam Calendar Reference */}
-                <div className="space-y-3">
-                  <div className="flex items-center justify-between border-b pb-2" style={{ borderColor: tokens.border }}>
-                    <h3 className="np-serif text-[17px] font-medium" style={{ color: tokens.text }}>Exam calendar</h3>
-                    <span className="np-mono text-[10.5px] uppercase tracking-wider" style={{ color: tokens.faint }}>2026–27</span>
-                  </div>
-                  <ul className="space-y-2.5 text-[13px]">
-                    {EXAM_CALENDAR.map((ex) => (
-                      <li key={ex.name} className="flex items-baseline justify-between gap-3">
-                        <span className="font-medium" style={{ color: tokens.text }}>{ex.name}</span>
-                        <span
-                          className="np-mono np-tnum shrink-0 text-[11.5px]"
-                          style={{
-                            color:
-                              ex.tone === 'success'
-                                ? tokens.success
-                                : ex.tone === 'danger'
-                                ? tokens.danger
-                                : tokens.faint,
-                          }}
-                        >
-                          {ex.status}
-                        </span>
-                      </li>
-                    ))}
-                  </ul>
-                </div>
-
-                {/* Saved for Revision */}
-                <div className="space-y-3">
-                  <div className="flex items-center justify-between border-b pb-2" style={{ borderColor: tokens.border }}>
-                    <h3 className="np-serif text-[17px] font-medium" style={{ color: tokens.text }}>Saved for revision</h3>
-                    <button
-                      type="button"
-                      onClick={() => navigateTab('Library', { savedOnly: true, docType: 'ALL' })}
-                      className="text-[12px] font-medium"
-                      style={{ color: tokens.primaryInk }}
-                    >
-                      View all
-                    </button>
-                  </div>
-                  {savedDocuments.length === 0 ? (
-                    <p className="text-[12.5px] leading-relaxed" style={{ color: tokens.faint }}>
-                      Bookmark any PDF from the archive to pin it here for quick revision.
-                    </p>
-                  ) : (
-                    <div className="space-y-2">
-                      {savedDocuments.slice(0, 4).map((doc) => (
-                        <button
-                          key={doc.id}
-                          type="button"
-                          onClick={() => setSelectedPdf(doc)}
-                          className="flex w-full items-baseline justify-between gap-2 py-1 text-left transition-colors"
-                        >
-                          <span className="truncate text-[13px] font-medium" style={{ color: tokens.text }}>
-                            {doc.title}
-                          </span>
-                          <span className="np-mono np-tnum shrink-0 text-[10.5px]" style={{ color: tokens.faint }}>
-                            {doc.year}
-                          </span>
-                        </button>
-                      ))}
-                    </div>
-                  )}
-                </div>
-
-                {/* Official Portals Directory */}
-                <div className="space-y-2.5">
-                  <div className="border-b pb-2" style={{ borderColor: tokens.border }}>
-                    <h3 className="np-serif text-[17px] font-medium" style={{ color: tokens.text }}>Official portals</h3>
-                  </div>
-                  <div className="grid grid-cols-2 gap-x-4 gap-y-2 text-[12.5px]">
-                    {OFFICIAL_PORTALS.map((link) => (
-                      <a
-                        key={link.label}
-                        href={link.href}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="flex items-center justify-between py-0.5 transition-colors"
-                        style={{ color: tokens.muted }}
-                      >
-                        <span>{link.label}</span>
-                        <span className="text-[11px]" style={{ color: tokens.faint }}>↗</span>
-                      </a>
-                    ))}
-                  </div>
-                </div>
-              </aside>
-            </div>
-
-            {/* Asymmetrical 5 / 7 Practice Tools Band */}
-            <section className="border-t pt-10" style={{ borderColor: tokens.border }}>
-              <div className="grid grid-cols-1 items-start gap-8 lg:grid-cols-12">
-                <div className="space-y-2.5 lg:col-span-5">
-                  <span className="np-mono text-[11px] uppercase tracking-[0.12em]" style={{ color: tokens.danger }}>
-                    Practice tools
-                  </span>
-                  <h2 className="np-serif text-[28px] font-medium leading-tight sm:text-[31px]" style={{ color: tokens.text }}>
-                    Switch smoothly between reading and timed recall.
-                  </h2>
-                  <p className="text-[14px] leading-relaxed" style={{ color: tokens.muted }}>
-                    Every tool mirrors real exam conditions — without popups, coin-gating, or distracting sidebars.
-                  </p>
-                </div>
-
-                <div className="divide-y border-y lg:col-span-7" style={{ borderColor: tokens.border }}>
-                  {[
-                    {
-                      num: '01',
-                      title: 'Computer-Based Mock Tests (CBT)',
-                      desc: 'Bilingual English/Hindi interface, section tabs, LaTeX math, live timer, and downloadable scorecard sheets.',
-                      tone: tokens.primaryInk,
-                      tab: 'CBT Mocks',
-                    },
-                    {
-                      num: '02',
-                      title: 'Virtual OMR Bubble Sheet',
-                      desc: 'Practice offline bubbling side-by-side with a question booklet. Toggle Strict Pen-Lock mode to prevent careless slips.',
-                      tone: tokens.danger,
-                      tab: 'Virtual OMR',
-                    },
-                    {
-                      num: '03',
-                      title: 'Contribute Clean PDFs',
-                      desc: 'Share semester notes, lab files, or question papers. Magic-byte verification keeps the archive safe for classmates.',
-                      tone: tokens.success,
-                      tab: 'Upload',
-                    },
-                  ].map((tool) => (
-                    <button
-                      key={tool.num}
-                      type="button"
-                      onClick={() => navigateTab(tool.tab)}
-                      className="np-ledger-row flex w-full items-start justify-between gap-4 px-2 py-5 text-left"
-                      style={{ borderColor: tokens.border }}
-                    >
-                      <div className="space-y-1">
-                        <div className="flex items-center gap-2.5">
-                          <span className="np-mono text-[11px] font-medium" style={{ color: tool.tone }}>
-                            {tool.num}
-                          </span>
-                          <h3 className="np-serif text-[20px] font-medium" style={{ color: tokens.text }}>
-                            {tool.title}
-                          </h3>
-                        </div>
-                        <p className="pl-6 text-[13.5px] leading-relaxed" style={{ color: tokens.muted }}>
-                          {tool.desc}
-                        </p>
-                      </div>
-                      <span className="mt-1 shrink-0" style={{ color: tokens.faint }}>→</span>
-                    </button>
-                  ))}
-                </div>
-              </div>
-            </section>
-
-            {/* Quiet Contribution Strip */}
-            <section
-              className="flex flex-col justify-between gap-5 rounded-[5px] border p-6 sm:flex-row sm:items-center sm:p-8"
-              style={{ backgroundColor: tokens.stone, borderColor: tokens.border }}
-            >
-              <div className="max-w-xl space-y-1">
-                <h3 className="np-serif text-[22px] font-medium" style={{ color: tokens.text }}>
-                  Have clean semester notes or a recent exam paper?
-                </h3>
-                <p className="text-[13.5px]" style={{ color: tokens.muted }}>
-                  Students across UP boards and universities keep this archive updated. Verified PDFs go live right away.
-                </p>
-              </div>
-              <button
-                type="button"
-                onClick={() => navigateTab('Upload')}
-                className="min-h-[42px] shrink-0 rounded-[4px] px-5 py-2.5 text-[13px] font-medium transition-colors"
-                style={{ backgroundColor: tokens.text, color: tokens.bg }}
-              >
-                Contribute a PDF
-              </button>
-            </section>
-          </div>
-        )}
-
-        {/* ----------------------------------------------------------------
-            VIEW: LIBRARY — 3 / 9 FILTER RAIL + INDEX / CARDS TOGGLE
-            ---------------------------------------------------------------- */}
-        {activeTab === 'Library' && (
-          <div className="np-view-enter space-y-6">
-            <div
-              className="flex flex-wrap items-end justify-between gap-4 border-b pb-4"
-              style={{ borderColor: tokens.text }}
-            >
-              <div className="space-y-1">
-                <p className="np-mono text-[11px] uppercase tracking-[0.12em]" style={{ color: tokens.faint }}>
-                  Study archive
-                </p>
-                <h1 className="np-serif text-[30px] font-medium leading-tight sm:text-[34px]" style={{ color: tokens.text }}>
-                  {libDocType === 'PYQ'
-                    ? 'Previous Year Papers'
-                    : libDocType === 'Notes'
-                    ? 'Semester Notes'
-                    : libDocType === 'Syllabus'
-                    ? 'Syllabus Archive'
-                    : 'Notes, PYQs & Syllabus'}
-                </h1>
-              </div>
-
-              <div
-                className="inline-flex rounded-[4px] border p-0.5"
-                style={{ backgroundColor: tokens.sheet, borderColor: tokens.borderStrong }}
-              >
-                <button
-                  type="button"
-                  onClick={() => setLibraryLayout('list')}
-                  className="rounded-[3px] px-3 py-1 text-[12px] font-medium transition-colors"
-                  style={{
-                    backgroundColor: libraryLayout === 'list' ? tokens.text : 'transparent',
-                    color: libraryLayout === 'list' ? tokens.bg : tokens.muted,
-                  }}
-                >
-                  Index
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setLibraryLayout('grid')}
-                  className="rounded-[3px] px-3 py-1 text-[12px] font-medium transition-colors"
-                  style={{
-                    backgroundColor: libraryLayout === 'grid' ? tokens.text : 'transparent',
-                    color: libraryLayout === 'grid' ? tokens.bg : tokens.muted,
-                  }}
-                >
-                  Cards
-                </button>
-              </div>
-            </div>
-
-            <div className="grid grid-cols-1 items-start gap-7 lg:grid-cols-12">
-              {/* Left Filter Rail (Desktop open, mobile collapsible) */}
-              <aside className="space-y-4 lg:col-span-3">
-                <button
-                  type="button"
-                  onClick={() => setMobileFiltersOpen((prev) => !prev)}
-                  className="flex min-h-[42px] w-full items-center justify-between rounded-[4px] border px-3.5 py-2 text-[13px] font-medium lg:hidden"
-                  style={{ backgroundColor: tokens.sheet, borderColor: tokens.borderStrong, color: tokens.text }}
-                >
-                  <span>Filter archive</span>
-                  <span className="np-mono" style={{ color: tokens.faint }}>
-                    {mobileFiltersOpen ? '−' : '+'}
-                  </span>
-                </button>
-
-                <div
-                  className={`${mobileFiltersOpen ? 'block' : 'hidden'} space-y-5 rounded-[5px] border p-4 lg:block`}
-                  style={{ backgroundColor: tokens.stone, borderColor: tokens.border }}
-                >
-                  <div className="space-y-2">
-                    <div className="flex items-center justify-between">
-                      <span className="np-mono text-[10.5px] font-medium uppercase tracking-wider" style={{ color: tokens.faint }}>
-                        Document type
-                      </span>
-                      <button
-                        type="button"
-                        onClick={resetFilters}
-                        className="text-[11px] font-medium hover:underline"
-                        style={{ color: tokens.primaryInk }}
-                      >
-                        Reset
-                      </button>
-                    </div>
-
-                    <div className="space-y-1 text-[13px]">
-                      {[
-                        { key: 'ALL', label: 'All documents', count: libraryCounts.all },
-                        { key: 'Notes', label: 'Notes', count: libraryCounts.notes },
-                        { key: 'PYQ', label: 'PYQ papers', count: libraryCounts.pyqs },
-                        { key: 'Syllabus', label: 'Syllabus', count: libraryCounts.syllabus },
-                      ].map((row) => {
-                        const active = libDocType === row.key;
-                        return (
-                          <button
-                            key={row.key}
-                            type="button"
-                            onClick={() => setLibDocType(row.key)}
-                            className="flex w-full items-center justify-between rounded-[3px] px-2 py-1.5 text-left transition-colors"
-                            style={{
-                              backgroundColor: active ? tokens.sheet : 'transparent',
-                              border: active ? `1px solid ${tokens.border}` : '1px solid transparent',
-                              color: active ? tokens.text : tokens.muted,
-                              fontWeight: active ? 600 : 400,
-                            }}
-                          >
-                            <span>{row.label}</span>
-                            <span className="np-mono np-tnum text-[11px]" style={{ color: tokens.faint }}>
-                              {row.count}
-                            </span>
-                          </button>
-                        );
-                      })}
-                    </div>
-                  </div>
-
-                  <hr style={{ borderColor: tokens.border }} />
-
-                  <div className="space-y-1.5">
-                    <label htmlFor="lib-branch" className="np-mono block text-[10.5px] font-medium uppercase tracking-wider" style={{ color: tokens.faint }}>
-                      Branch
-                    </label>
-                    <select
-                      id="lib-branch"
-                      value={branchFilter}
-                      onChange={(e) => setBranchFilter(e.target.value)}
-                      className="w-full rounded-[4px] border px-2.5 py-2 text-[13px] focus:outline-none"
-                      style={selectStyle}
-                    >
-                      <option value="">All branches</option>
-                      {BRANCHES.map((b) => (
-                        <option key={b} value={b}>{b}</option>
-                      ))}
-                    </select>
-                  </div>
-
-                  <div className="space-y-1.5">
-                    <label htmlFor="lib-sem" className="np-mono block text-[10.5px] font-medium uppercase tracking-wider" style={{ color: tokens.faint }}>
-                      Semester
-                    </label>
-                    <select
-                      id="lib-sem"
-                      value={semesterFilter}
-                      onChange={(e) => setSemesterFilter(e.target.value)}
-                      className="w-full rounded-[4px] border px-2.5 py-2 text-[13px] focus:outline-none"
-                      style={selectStyle}
-                    >
-                      <option value="">All semesters</option>
-                      {SEMESTERS.map((s) => (
-                        <option key={s} value={s}>{s} Semester</option>
-                      ))}
-                    </select>
-                  </div>
-
-                  <div className="space-y-1.5">
-                    <label htmlFor="lib-subject" className="np-mono block text-[10.5px] font-medium uppercase tracking-wider" style={{ color: tokens.faint }}>
-                      Subject
-                    </label>
-                    <select
-                      id="lib-subject"
-                      value={subjectFilter}
-                      onChange={(e) => setSubjectFilter(e.target.value)}
-                      className="w-full rounded-[4px] border px-2.5 py-2 text-[13px] focus:outline-none"
-                      style={selectStyle}
-                    >
-                      <option value="">All subjects</option>
-                      {availableSubjects.map((sub) => (
-                        <option key={sub} value={sub}>{sub}</option>
-                      ))}
-                    </select>
-                  </div>
-
-                  <div className="space-y-1.5">
-                    <label htmlFor="lib-year" className="np-mono block text-[10.5px] font-medium uppercase tracking-wider" style={{ color: tokens.faint }}>
-                      Year
-                    </label>
-                    <select
-                      id="lib-year"
-                      value={yearFilter}
-                      onChange={(e) => setYearFilter(e.target.value)}
-                      className="w-full rounded-[4px] border px-2.5 py-2 text-[13px] focus:outline-none"
-                      style={selectStyle}
-                    >
-                      <option value="">Any year</option>
-                      {YEARS.map((y) => (
-                        <option key={y} value={y}>{y}</option>
-                      ))}
-                    </select>
-                  </div>
-
-                  <label className="flex cursor-pointer items-center gap-2.5 pt-1 text-[13px]" style={{ color: tokens.text }}>
-                    <input
-                      type="checkbox"
-                      checked={savedOnly}
-                      onChange={(e) => setSavedOnly(e.target.checked)}
-                      className="h-4 w-4"
-                      style={{ accentColor: tokens.primary }}
-                    />
-                    <span>Bookmarked only</span>
-                  </label>
-                </div>
-              </aside>
-
-              {/* Right Search + Results */}
-              <div className="space-y-4 lg:col-span-9">
-                <div className="flex flex-col justify-between gap-3 sm:flex-row sm:items-center">
-                  <div className="relative flex-1">
-                    <input
-                      type="text"
-                      value={searchQuery}
-                      onChange={(e) => setSearchQuery(e.target.value)}
-                      placeholder="Filter by subject, title, or contributor..."
-                      className="w-full rounded-[4px] border py-2.5 pl-9 pr-3 text-[13.5px] focus:outline-none"
-                      style={selectStyle}
-                    />
-                    <span className="absolute left-3 top-1/2 -translate-y-1/2" style={{ color: tokens.faint }}>
-                      <SearchIcon />
-                    </span>
-                  </div>
-                  <div className="np-mono np-tnum shrink-0 text-[12px]" style={{ color: tokens.muted }}>
-                    Showing {filteredMaterials.length} of {materials.length}
-                  </div>
-                </div>
-
-                {fetchError && (
-                  <div
-                    className="rounded-[4px] border p-4 text-[13px] font-medium"
-                    style={{ backgroundColor: tokens.dangerWash, borderColor: tokens.danger, color: tokens.danger }}
-                  >
-                    Could not fetch materials from Supabase: {fetchError}
-                  </div>
-                )}
-
-                {loadingMaterials ? (
-                  <div
-                    className="divide-y rounded-[5px] border"
-                    style={{ backgroundColor: tokens.sheet, borderColor: tokens.border }}
-                  >
-                    {Array.from({ length: 6 }).map((_, i) => (
-                      <div key={i} className="flex items-center justify-between gap-4 p-4" style={{ borderColor: tokens.border }}>
-                        <div className="flex-1 space-y-2">
-                          <div className="np-skeleton h-3 w-28" />
-                          <div className="np-skeleton h-4 w-3/4" />
-                        </div>
-                        <div className="np-skeleton h-8 w-20" />
-                      </div>
-                    ))}
-                  </div>
-                ) : filteredMaterials.length === 0 ? (
-                  <div
-                    className="space-y-3 rounded-[5px] border border-dashed px-6 py-12 text-center"
-                    style={{ backgroundColor: tokens.sheet, borderColor: tokens.borderStrong }}
-                  >
-                    <p className="np-serif text-[21px] font-medium" style={{ color: tokens.text }}>
-                      No papers match these filters.
-                    </p>
-                    <p className="mx-auto max-w-md text-[13.5px]" style={{ color: tokens.muted }}>
-                      Try clearing a filter or broadening your search. If you have this PDF, upload it to help other students.
-                    </p>
-                    <div className="flex items-center justify-center gap-2.5 pt-2">
-                      <button
-                        type="button"
-                        onClick={resetFilters}
-                        className="min-h-[38px] rounded-[4px] border px-4 py-1.5 text-[13px] font-medium"
-                        style={{ borderColor: tokens.borderStrong, backgroundColor: tokens.sheet, color: tokens.text }}
-                      >
-                        Clear filters
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => navigateTab('Upload')}
-                        className="min-h-[38px] rounded-[4px] px-4 py-1.5 text-[13px] font-medium"
-                        style={{ backgroundColor: tokens.primary, color: tokens.primaryText }}
-                      >
-                        Upload PDF
-                      </button>
-                    </div>
-                  </div>
-                ) : libraryLayout === 'list' ? (
-                  <div
-                    className="overflow-x-auto rounded-[5px] border"
-                    style={{ backgroundColor: tokens.sheet, borderColor: tokens.border }}
-                  >
-                    <table className="w-full min-w-[640px] border-collapse text-left">
-                      <thead>
-                        <tr
-                          className="np-mono border-b text-[10.5px] uppercase tracking-wider"
-                          style={{ backgroundColor: tokens.stone, borderColor: tokens.border, color: tokens.faint }}
-                        >
-                          <th className="px-4 py-2.5 font-medium">Document title</th>
-                          <th className="px-3 py-2.5 font-medium">Type</th>
-                          <th className="px-3 py-2.5 font-medium">Details</th>
-                          <th className="px-3 py-2.5 font-medium">Size</th>
-                          <th className="px-4 py-2.5 text-right font-medium">Actions</th>
-                        </tr>
-                      </thead>
-                      <tbody className="text-[13px]">
-                        {filteredMaterials.map((item) => {
-                          const isSaved = savedIds.includes(String(item.id));
-                          const busyDl = downloadingId === item.id;
-                          return (
-                            <tr key={item.id} className="np-ledger-row border-t" style={{ borderColor: tokens.border }}>
-                              <td className="px-4 py-3">
-                                <button
-                                  type="button"
-                                  onClick={() => setSelectedPdf(item)}
-                                  className="text-left font-medium transition-colors hover:underline"
-                                  style={{ color: tokens.text }}
-                                >
-                                  {item.title}
-                                </button>
-                                <div className="mt-0.5 text-[11.5px]" style={{ color: tokens.faint }}>
-                                  {item.uploader_name || 'Anonymous'}
-                                  {item.created_at ? ` · ${formatShortDate(item.created_at)}` : ''}
-                                </div>
-                              </td>
-                              <td className="px-3 py-3">
-                                <span
-                                  className="np-mono text-[10.5px] font-semibold uppercase tracking-wider"
-                                  style={{ color: getDocTypeInk(item.doc_type, tokens) }}
-                                >
-                                  {item.doc_type}
-                                </span>
-                              </td>
-                              <td className="np-mono np-tnum px-3 py-3 text-[11.5px]" style={{ color: tokens.muted }}>
-                                {item.branch} &middot; {item.semester} &middot; {item.year}
-                              </td>
-                              <td className="np-mono np-tnum px-3 py-3 text-[11.5px]" style={{ color: tokens.faint }}>
-                                {item.file_size || 'PDF'}
-                              </td>
-                              <td className="whitespace-nowrap px-4 py-3 text-right">
-                                <button
-                                  type="button"
-                                  onClick={() => toggleSaveDoc(item)}
-                                  aria-label={isSaved ? 'Remove bookmark' : 'Save paper'}
-                                  className="rounded-[3px] p-1.5 transition-colors"
-                                  style={{ color: isSaved ? tokens.primaryInk : tokens.faint }}
-                                >
-                                  <BookmarkIcon filled={isSaved} />
-                                </button>
-                                <button
-                                  type="button"
-                                  disabled={busyDl}
-                                  onClick={() => handleCardDownload(item)}
-                                  aria-label="Download PDF"
-                                  className="ml-0.5 rounded-[3px] p-1.5 transition-colors disabled:opacity-50"
-                                  style={{ color: tokens.muted }}
-                                >
-                                  <DownloadIcon />
-                                </button>
-                                <button
-                                  type="button"
-                                  onClick={() => setShareItem(item)}
-                                  className="ml-0.5 rounded-[3px] px-2 py-1 text-[12px] font-medium"
-                                  style={{ color: tokens.muted }}
-                                >
-                                  Share
-                                </button>
-                                <button
-                                  type="button"
-                                  onClick={() => setSelectedPdf(item)}
-                                  className="ml-1 rounded-[3px] border px-2.5 py-1 text-[12px] font-medium transition-colors"
-                                  style={{ borderColor: tokens.borderStrong, color: tokens.text }}
-                                >
-                                  Open
-                                </button>
-                              </td>
-                            </tr>
-                          );
-                        })}
-                      </tbody>
-                    </table>
-                  </div>
-                ) : (
-                  /* Asymmetrical 2-column Binder Grid */
-                  <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-                    {filteredMaterials.map((item) => {
-                      const isSaved = savedIds.includes(String(item.id));
-                      const busyDl = downloadingId === item.id;
-                      return (
-                        <article
-                          key={item.id}
-                          className="flex flex-col justify-between gap-4 rounded-[5px] border p-4 transition-colors"
-                          style={{ backgroundColor: tokens.sheet, borderColor: tokens.border }}
-                        >
-                          <div className="space-y-1.5">
-                            <div className="np-mono np-tnum flex items-center justify-between text-[11px]">
-                              <span
-                                className="font-semibold uppercase tracking-wider"
-                                style={{ color: getDocTypeInk(item.doc_type, tokens) }}
-                              >
-                                {item.doc_type}
-                              </span>
-                              <span style={{ color: tokens.faint }}>
-                                {item.file_size || 'PDF'} &middot; {item.year}
-                              </span>
-                            </div>
-                            <h3 className="np-serif text-[18px] font-medium leading-snug" style={{ color: tokens.text }}>
-                              {item.title}
-                            </h3>
-                            <p className="np-mono np-tnum text-[11.5px]" style={{ color: tokens.muted }}>
-                              {item.branch} &middot; {item.semester} Sem &middot; {item.uploader_name || 'Anonymous'}
-                            </p>
-                          </div>
-
-                          <div
-                            className="flex items-center justify-between border-t pt-3"
-                            style={{ borderColor: tokens.border }}
-                          >
-                            <button
-                              type="button"
-                              onClick={() => setSelectedPdf(item)}
-                              className="text-[12.5px] font-medium"
-                              style={{ color: tokens.primaryInk }}
-                            >
-                              Preview paper →
-                            </button>
-                            <div className="flex items-center gap-3 text-[12px]">
-                              <button
-                                type="button"
-                                disabled={busyDl}
-                                onClick={() => handleCardDownload(item)}
-                                className="font-medium disabled:opacity-50"
-                                style={{ color: tokens.muted }}
-                              >
-                                {busyDl ? 'Saving...' : 'Download'}
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => setShareItem(item)}
-                                className="font-medium"
-                                style={{ color: tokens.muted }}
-                              >
-                                Share
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => toggleSaveDoc(item)}
-                                className="font-medium"
-                                style={{ color: isSaved ? tokens.primaryInk : tokens.faint }}
-                              >
-                                {isSaved ? 'Saved' : 'Save'}
-                              </button>
-                            </div>
-                          </div>
-                        </article>
-                      );
-                    })}
-                  </div>
-                )}
-              </div>
-            </div>
-          </div>
-        )}
-
-        {/* ----------------------------------------------------------------
-            VIEW: MOCK TESTS (Live Uploaded Tests + Demo Sets)
-            ---------------------------------------------------------------- */}
-        {activeTab === 'CBT Mocks' && (
-          <div className="np-view-enter space-y-6">
-            <div
-              className="flex flex-wrap items-end justify-between gap-4 border-b pb-4"
-              style={{ borderColor: tokens.text }}
-            >
-              <div className="space-y-1">
-                <p className="np-mono text-[11px] uppercase tracking-[0.12em]" style={{ color: tokens.primaryInk }}>
-                  Computer-Based Testing
-                </p>
-                <h1 className="np-serif text-[32px] font-medium leading-tight" style={{ color: tokens.text }}>
-                  Mock test desk
-                </h1>
-              </div>
-              <button
-                type="button"
-                onClick={() => navigateTab('Virtual OMR')}
-                className="text-[13px] font-medium"
-                style={{ color: tokens.danger }}
-              >
-                Prefer bubble sheets? Open OMR Desk →
-              </button>
-            </div>
-
-            <LiveMocksSection initialMode="ALL" tokens={tokens} />
-
-            <div
-              className="rounded-[5px] border p-3 sm:p-5"
-              style={{ backgroundColor: tokens.sheet, borderColor: tokens.border }}
-            >
-              <div className="mb-3 space-y-0.5 px-1">
-                <p className="np-mono text-[10.5px] uppercase tracking-wider" style={{ color: tokens.faint }}>
-                  Built-in sets
-                </p>
-                <h2 className="np-serif text-[20px] font-medium" style={{ color: tokens.text }}>
-                  Practice demo question papers
-                </h2>
-              </div>
-              <div
-                className={`rounded-[4px] p-2 sm:p-4 ${tokens.isDark ? 'border bg-[#F8F6F1] text-[#1A1916]' : ''}`}
-                style={{ borderColor: tokens.isDark ? tokens.border : 'transparent' }}
-              >
-                <MockTestSection onOpenVirtualOMR={() => navigateTab('Virtual OMR')} />
-              </div>
-            </div>
-          </div>
-        )}
-
-        {/* ----------------------------------------------------------------
-            VIEW: VIRTUAL OMR DESK
-            ---------------------------------------------------------------- */}
-        {activeTab === 'Virtual OMR' && (
-          <div className="np-view-enter space-y-6">
-            <div
-              className="flex flex-wrap items-end justify-between gap-4 border-b pb-4"
-              style={{ borderColor: tokens.text }}
-            >
-              <div className="space-y-1">
-                <p className="np-mono text-[11px] uppercase tracking-[0.12em]" style={{ color: tokens.danger }}>
-                  Offline simulation
-                </p>
-                <h1 className="np-serif text-[32px] font-medium leading-tight" style={{ color: tokens.text }}>
-                  Virtual OMR desk
-                </h1>
-              </div>
-              <button
-                type="button"
-                onClick={() => navigateTab('CBT Mocks')}
-                className="text-[13px] font-medium"
-                style={{ color: tokens.primaryInk }}
-              >
-                Switch to CBT Mock Tests →
-              </button>
-            </div>
-
-            <div
-              className={`rounded-[5px] border p-3 sm:p-5 ${tokens.isDark ? 'bg-[#F8F6F1] text-[#1A1916]' : ''}`}
-              style={{
-                borderColor: tokens.border,
-                backgroundColor: tokens.isDark ? undefined : tokens.sheet,
-              }}
-            >
-              <VirtualOMRSheet onOpenCBTMocks={() => navigateTab('CBT Mocks')} />
-            </div>
-          </div>
-        )}
-
-        {/* ----------------------------------------------------------------
-            VIEW: CONTRIBUTE / UPLOAD
-            ---------------------------------------------------------------- */}
-        {activeTab === 'Upload' && (
-          <UploadMaterialPage
-            onUploadSuccess={fetchLiveMaterials}
-            onGoHome={() => navigateTab('Library', { docType: 'ALL', savedOnly: false })}
-            onNotify={showToast}
-            tokens={tokens}
-          />
-        )}
-
-        {/* ----------------------------------------------------------------
-            VIEW: ADMIN MODERATION DESK
-            ---------------------------------------------------------------- */}
-        {activeTab === 'Admin' && (
-          <AdminDashboardSection
-            session={adminSession}
-            idleSecondsLeft={idleSecondsLeft}
-            onForceLogout={forceLogoutAdmin}
-            onMaterialsChanged={fetchLiveMaterials}
-            onNotify={showToast}
-            tokens={tokens}
-          />
-        )}
-
-        {/* Official Portals Strip (Retained cleanly inside archival frame) */}
-        <div
-          className={`mt-12 rounded-[5px] border p-3 sm:p-4 ${tokens.isDark ? 'bg-[#F8F6F1] text-[#1A1916]' : ''}`}
-          style={{
-            borderColor: tokens.border,
-            backgroundColor: tokens.isDark ? undefined : tokens.sheet,
-          }}
-        >
-          <OfficialLinksStrip />
-        </div>
-      </main>
-
-      {/* ==================================================================
-          GROUNDED EDITORIAL FOOTER
-          ================================================================== */}
-      <footer
-        className="border-t pb-20 text-[12.5px] md:pb-0"
-        style={{
-          backgroundColor: tokens.stone,
-          borderColor: tokens.border,
-          color: tokens.muted,
-        }}
-      >
-        <div className="mx-auto flex max-w-7xl flex-col items-start justify-between gap-4 px-4 py-8 sm:flex-row sm:items-center sm:px-6 lg:px-8">
-          <div className="space-y-1">
-            <div className="np-serif text-[18px] font-semibold" style={{ color: tokens.text }}>
-              Notes<em className="italic" style={{ color: tokens.danger }}>PYQ</em>
-            </div>
-            <p className="text-[12px]" style={{ color: tokens.faint }}>
-              Free, student-maintained notes, PYQs, CBT mocks &amp; OMR practice for Indian exams.
-            </p>
-          </div>
-          <div className="flex flex-wrap items-center gap-x-5 gap-y-2">
-            <button type="button" onClick={() => navigateTab('Library', { docType: 'ALL', savedOnly: false })}>
-              Library
-            </button>
-            <button type="button" onClick={() => navigateTab('CBT Mocks')}>Mock Tests</button>
-            <button type="button" onClick={() => navigateTab('Virtual OMR')}>OMR Desk</button>
-            <button type="button" onClick={() => navigateTab('Upload')}>Contribute</button>
-            <button type="button" onClick={() => navigateTab('Admin')}>Admin</button>
-          </div>
-        </div>
-      </footer>
-
-      {/* ==================================================================
-          MOBILE BOTTOM THUMB-ZONE NAVIGATION
-          ================================================================== */}
-      <nav
-        aria-label="Mobile navigation"
-        className="fixed inset-x-0 bottom-0 z-30 flex h-16 items-stretch justify-around border-t px-1 backdrop-blur-sm md:hidden"
-        style={{
-          backgroundColor: tokens.navBg,
-          borderColor: tokens.border,
-        }}
-      >
-        {[
-          { id: 'Home', label: 'Home', icon: 'M3 10.5L12 3l9 7.5V20a1 1 0 01-1 1h-5.5v-6.5h-5V21H4a1 1 0 01-1-1v-9.5z' },
-          { id: 'Library', label: 'Library', icon: 'M4 19.5A2.5 2.5 0 016.5 17H20M6.5 2H20v20H6.5A2.5 2.5 0 014 19.5v-15A2.5 2.5 0 016.5 2z' },
-          { id: 'CBT Mocks', label: 'Mocks', icon: 'M4 5h16a1 1 0 011 1v10a1 1 0 01-1 1H4a1 1 0 01-1-1V6a1 1 0 011-1zm4 15h8m-4-3v3' },
-          { id: 'Virtual OMR', label: 'OMR', icon: 'M9 9a2 2 0 11-4 0 2 2 0 014 0zm10 0a2 2 0 11-4 0 2 2 0 014 0zM9 17a2 2 0 11-4 0 2 2 0 014 0zm10 0a2 2 0 11-4 0 2 2 0 014 0z' },
-          { id: 'Upload', label: 'Upload', icon: 'M12 16V4m0 0l-4 4m4-4l4 4M4 17v1a2 2 0 002 2h12a2 2 0 002-2v-1' },
-        ].map((nav) => {
-          const active = activeTab === nav.id;
-          return (
-            <button
-              key={nav.id}
-              type="button"
-              onClick={() => navigateTab(nav.id)}
-              className="flex flex-1 flex-col items-center justify-center gap-0.5 text-[11px] font-medium transition-colors"
-              style={{ color: active ? tokens.primaryInk : tokens.muted }}
-            >
-              <svg className="h-4 w-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" aria-hidden="true">
-                <path strokeLinecap="round" strokeLinejoin="round" d={nav.icon} />
-              </svg>
-              <span>{nav.label}</span>
-            </button>
-          );
-        })}
-      </nav>
-
-      {/* Modals & Non-Blocking Toast */}
-      <PdfPreviewModal
-        item={selectedPdf}
-        isSaved={selectedPdf ? savedIds.includes(String(selectedPdf.id)) : false}
-        onToggleSave={toggleSaveDoc}
-        onClose={() => setSelectedPdf(null)}
-        onShare={(item) => setShareItem(item)}
-        onNotify={showToast}
-        tokens={tokens}
-      />
-
-      <ShareMaterialModal
-        item={shareItem}
-        onClose={() => setShareItem(null)}
-        onNotify={showToast}
-        tokens={tokens}
-      />
-
-      {toast && (
-        <div
-          role="status"
-          aria-live="polite"
-          className="pointer-events-none fixed bottom-20 left-1/2 z-[70] max-w-[92vw] -translate-x-1/2 rounded-[4px] border px-4 py-2.5 text-[13px] font-medium md:bottom-6"
-          style={{
-            backgroundColor: toast.type === 'error' ? tokens.dangerSolid : tokens.text,
-            borderColor: toast.type === 'error' ? tokens.dangerSolid : tokens.text,
-            color: toast.type === 'error' ? '#FFFFFF' : tokens.bg,
-            boxShadow: tokens.shadow,
-          }}
-        >
-          {toast.message}
-        </div>
-      )}
-
-      {/* Pass both navigation props so either version of StudyChatbot.jsx stays wired */}
-      <StudyChatbot onNavigate={navigateTab} onNavigateTab={navigateTab} />
-    </div>
-  );
-}
