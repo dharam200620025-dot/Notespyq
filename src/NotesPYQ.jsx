@@ -1931,7 +1931,7 @@ function AdminDashboardSection({
                 disabled={lockoutLeft > 0}
                 value={email}
                 onChange={(e) => setEmail(e.target.value)}
-                placeholder="admin@notespyq.edu"
+                placeholder="admin@example.com"
                 className="w-full rounded-[4px] border px-3 py-2.5 text-[13.5px] focus:outline-none disabled:opacity-50"
                 style={inputStyle}
               />
