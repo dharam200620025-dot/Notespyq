@@ -1,136 +1,171 @@
 import React, { useState, useEffect, useMemo, useRef, useCallback } from 'react';
 
+const NP_INK_PRESETS = {
+  cobalt: {
+    lightPrimary: '#1D4B8F',
+    lightHover: '#163A70',
+    lightWash: '#EDF2F9',
+    darkPrimary: '#3B6CB7',
+    darkHover: '#2E589A',
+    darkAccentText: '#8CB6F5',
+    darkWash: 'rgba(59, 108, 183, 0.16)',
+  },
+  forest: {
+    lightPrimary: '#206A4E',
+    lightHover: '#18523C',
+    lightWash: '#EBF4F0',
+    darkPrimary: '#2E8A67',
+    darkHover: '#247053',
+    darkAccentText: '#72CFA9',
+    darkWash: 'rgba(46, 138, 103, 0.16)',
+  },
+  burgundy: {
+    lightPrimary: '#7A283B',
+    lightHover: '#5E1E2D',
+    lightWash: '#F7EEF0',
+    darkPrimary: '#A34258',
+    darkHover: '#8A3548',
+    darkAccentText: '#E796A8',
+    darkWash: 'rgba(163, 66, 88, 0.18)',
+  },
+};
+
+function buildStationeryTokens(propTokens) {
+  if (propTokens && typeof propTokens === 'object' && propTokens.primary) {
+    return propTokens;
+  }
+
+  let savedInk = 'cobalt';
+  let savedMode = 'light';
+  try {
+    const rawInk = window.localStorage.getItem('notespyq_stationery_ink');
+    if (rawInk && NP_INK_PRESETS[rawInk]) savedInk = rawInk;
+    const rawMode = window.localStorage.getItem('notespyq_stationery_mode');
+    if (rawMode === 'dark' || rawMode === 'light') savedMode = rawMode;
+  } catch (_) {
+    // Ignore restricted storage
+  }
+
+  let rootMode = '';
+  const readVar = (name, fallback) => {
+    try {
+      const val = window.getComputedStyle(document.documentElement).getPropertyValue(name).trim();
+      return val || fallback;
+    } catch (_) {
+      return fallback;
+    }
+  };
+
+  if (typeof window !== 'undefined' && typeof document !== 'undefined') {
+    rootMode = readVar('--np-mode', '');
+    if (rootMode === 'dark' || rootMode === 'light') {
+      savedMode = rootMode;
+    } else {
+      const rootBg = readVar('--np-bg', '').toLowerCase();
+      if (rootBg === '#171613' || rootBg === '#060e24' || rootBg.startsWith('#1') || rootBg.startsWith('#0')) {
+        savedMode = 'dark';
+      }
+    }
+  }
+
+  const isDark = savedMode === 'dark';
+  const preset = NP_INK_PRESETS[savedInk] || NP_INK_PRESETS.cobalt;
+
+  const base = {
+    key: savedInk,
+    isDark,
+    mode: isDark ? 'dark' : 'light',
+    bg: isDark ? '#171613' : '#F8F6F1',
+    sheet: isDark ? '#1F1E1A' : '#FFFFFF',
+    stone: isDark ? '#272520' : '#EFECE4',
+    border: isDark ? '#35322B' : '#E2DDD2',
+    borderStrong: isDark ? '#4B473E' : '#CBC4B6',
+    text: isDark ? '#F2EFE8' : '#1A1916',
+    muted: isDark ? '#BDB7AA' : '#5A564E',
+    faint: isDark ? '#8E887B' : '#7E7970',
+    primary: isDark ? preset.darkPrimary : preset.lightPrimary,
+    primaryHover: isDark ? preset.darkHover : preset.lightHover,
+    primaryText: '#FFFFFF',
+    primaryInk: isDark ? preset.darkAccentText : preset.lightPrimary,
+    primaryWash: isDark ? preset.darkWash : preset.lightWash,
+    danger: isDark ? '#E37369' : '#B83227',
+    dangerSolid: '#B83227',
+    dangerWash: isDark ? 'rgba(184, 50, 39, 0.16)' : '#FAEEEC',
+    success: isDark ? '#69C29D' : '#206A4E',
+    successSolid: '#206A4E',
+    successWash: isDark ? 'rgba(32, 106, 78, 0.18)' : '#EBF4F0',
+    amber: isDark ? '#E5B65C' : '#9A6700',
+    amberWash: isDark ? 'rgba(154, 103, 0, 0.18)' : '#FAF2DE',
+    inputBg: isDark ? '#161512' : '#FFFFFF',
+    navBg: isDark ? 'rgba(23, 22, 19, 0.96)' : 'rgba(248, 246, 241, 0.96)',
+    shadow: isDark ? '0 14px 36px rgba(0, 0, 0, 0.42)' : '0 12px 32px rgba(26, 25, 22, 0.10)',
+  };
+
+  if (typeof window === 'undefined' || typeof document === 'undefined') return base;
+
+  // Prefer live CSS custom properties when NotesPYQ.jsx exposes them on :root
+  return {
+    ...base,
+    bg: readVar('--np-bg', base.bg),
+    sheet: readVar('--np-sheet', readVar('--np-surface', base.sheet)),
+    stone: readVar('--np-stone', readVar('--np-surface-subtle', base.stone)),
+    border: readVar('--np-border', base.border),
+    borderStrong: readVar('--np-border-strong', base.borderStrong),
+    text: readVar('--np-text', base.text),
+    muted: readVar('--np-muted', base.muted),
+    faint: readVar('--np-faint', readVar('--np-subtle-text', base.faint)),
+    primary: readVar('--np-primary', base.primary),
+    primaryHover: readVar('--np-primary-hover', base.primaryHover),
+    primaryText: readVar('--np-primary-text', base.primaryText),
+    primaryInk: readVar('--np-primary-ink', readVar('--np-accent', base.primaryInk)),
+    primaryWash: readVar('--np-primary-wash', base.primaryWash),
+    inputBg: readVar('--np-input-bg', base.inputBg),
+    navBg: readVar('--np-nav-bg', base.navBg),
+    shadow: readVar('--np-shadow', base.shadow),
+  };
+}
+
+function useStationeryTokens(propTokens) {
+  const [tick, setTick] = useState(0);
+
+  useEffect(() => {
+    if (propTokens && typeof propTokens === 'object' && propTokens.primary) return undefined;
+    if (typeof window === 'undefined' || typeof document === 'undefined') return undefined;
+
+    const bump = () => setTick((t) => t + 1);
+
+    let observer = null;
+    if (typeof MutationObserver !== 'undefined') {
+      observer = new MutationObserver(bump);
+      observer.observe(document.documentElement, {
+        attributes: true,
+        attributeFilter: ['style', 'class', 'data-theme'],
+      });
+    }
+
+    const onStorage = (e) => {
+      if (!e.key || e.key.includes('notespyq_stationery')) bump();
+    };
+    window.addEventListener('storage', onStorage);
+    window.addEventListener('notespyq-theme-change', bump);
+
+    // Light safety poll only if parent toggles localStorage without mutating :root style
+    const interval = setInterval(bump, 800);
+
+    return () => {
+      if (observer) observer.disconnect();
+      window.removeEventListener('storage', onStorage);
+      window.removeEventListener('notespyq-theme-change', bump);
+      clearInterval(interval);
+    };
+  }, [propTokens]);
+
+  return useMemo(() => buildStationeryTokens(propTokens), [propTokens, tick]);
+}
+
 const KATEX_CSS_ID = 'notespyq-katex-css';
 const KATEX_JS_ID = 'notespyq-katex-js';
 const KATEX_VERSION = '0.16.11';
-
-// Default Midnight Blue glass tokens (used if rendered standalone without tokens prop)
-const FALLBACK_DARK_TOKENS = {
-  key: 'navy',
-  label: 'Midnight Blue',
-  isDark: true,
-  mode: 'dark',
-  primary: '#2563EB',
-  primaryHover: '#1D4ED8',
-  primaryText: '#FFFFFF',
-  accent: '#FACC15',
-  accentHover: '#EAB308',
-  accentText: '#0F172A',
-  bg: '#060E24',
-  bgGradient:
-    'radial-gradient(circle at 12% 10%, rgba(37, 99, 235, 0.34) 0%, transparent 42%), radial-gradient(circle at 88% 12%, rgba(250, 204, 21, 0.14) 0%, transparent 38%), linear-gradient(160deg, #0E1F4D 0%, #060E24 58%, #040814 100%)',
-  surface: 'rgba(15, 29, 68, 0.80)',
-  surfaceSolid: '#0F1D44',
-  surfaceSubtle: 'rgba(255, 255, 255, 0.06)',
-  inputBg: 'rgba(6, 14, 36, 0.72)',
-  navBg: 'rgba(10, 20, 48, 0.82)',
-  border: 'rgba(148, 163, 184, 0.24)',
-  text: '#F8FAFC',
-  muted: '#CBD5E1',
-  subtleText: '#94A3B8',
-  shadow: '0 12px 32px rgba(2, 6, 23, 0.42)',
-};
-
-function resolveThemeTokens(propTokens) {
-  if (propTokens && typeof propTokens === 'object' && propTokens.primary) {
-    return { ...FALLBACK_DARK_TOKENS, ...propTokens };
-  }
-
-  if (typeof window !== 'undefined' && typeof document !== 'undefined') {
-    const cs = window.getComputedStyle(document.documentElement);
-    const readVar = (name, fallback) => cs.getPropertyValue(name).trim() || fallback;
-    const mode = readVar('--np-mode', 'dark');
-    const isDark = mode !== 'light';
-    return {
-      ...FALLBACK_DARK_TOKENS,
-      mode,
-      isDark,
-      bg: readVar('--np-bg', FALLBACK_DARK_TOKENS.bg),
-      bgGradient: readVar('--np-bg-gradient', FALLBACK_DARK_TOKENS.bgGradient),
-      surface: readVar('--np-surface-glass', isDark ? FALLBACK_DARK_TOKENS.surface : 'rgba(255,255,255,0.96)'),
-      surfaceSolid: readVar('--np-surface', isDark ? FALLBACK_DARK_TOKENS.surfaceSolid : '#FFFFFF'),
-      surfaceSubtle: readVar('--np-surface-subtle', isDark ? 'rgba(255,255,255,0.06)' : '#F1F5F9'),
-      inputBg: readVar('--np-input-bg', isDark ? FALLBACK_DARK_TOKENS.inputBg : '#FFFFFF'),
-      navBg: readVar('--np-nav-bg', isDark ? FALLBACK_DARK_TOKENS.navBg : 'rgba(255,255,255,0.92)'),
-      border: readVar('--np-border', isDark ? FALLBACK_DARK_TOKENS.border : '#CBD5E1'),
-      text: readVar('--np-text', isDark ? '#F8FAFC' : '#0F172A'),
-      muted: readVar('--np-muted', isDark ? '#CBD5E1' : '#475569'),
-      subtleText: readVar('--np-subtle-text', isDark ? '#94A3B8' : '#64748B'),
-      primary: readVar('--np-primary', FALLBACK_DARK_TOKENS.primary),
-      primaryHover: readVar('--np-primary-hover', FALLBACK_DARK_TOKENS.primaryHover),
-      primaryText: readVar('--np-primary-text', '#FFFFFF'),
-      accent: readVar('--np-accent', FALLBACK_DARK_TOKENS.accent),
-      accentText: readVar('--np-accent-text', '#0F172A'),
-      shadow: readVar('--np-shadow', FALLBACK_DARK_TOKENS.shadow),
-    };
-  }
-
-  return FALLBACK_DARK_TOKENS;
-}
-
-// Lightweight inline SVG icons (zero extra packages needed)
-function CapLogoIcon({ color = '#FACC15', size = 22 }) {
-  return (
-    <svg width={size} height={size} viewBox="0 0 24 24" fill="none" aria-hidden="true">
-      <path d="M12 3L2 8.5L12 14L22 8.5L12 3Z" fill={color} />
-      <path
-        d="M6 11.2V16C6 16 8.5 18.5 12 18.5C15.5 18.5 18 16 18 16V11.2L12 14.5L6 11.2Z"
-        fill={color}
-        fillOpacity="0.82"
-      />
-      <path d="M21 9.5V15.5" stroke={color} strokeWidth="2" strokeLinecap="round" />
-      <circle cx="21" cy="16.5" r="1.3" fill={color} />
-    </svg>
-  );
-}
-
-function ClockIcon({ size = 14 }) {
-  return (
-    <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-      <circle cx="12" cy="12" r="9" />
-      <polyline points="12 7 12 12 15.5 14" />
-    </svg>
-  );
-}
-
-function DownloadIcon({ size = 14 }) {
-  return (
-    <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-      <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
-      <polyline points="7 10 12 15 17 10" />
-      <line x1="12" y1="15" x2="12" y2="3" />
-    </svg>
-  );
-}
-
-function RefreshIcon({ spinning = false }) {
-  return (
-    <svg
-      width="14"
-      height="14"
-      viewBox="0 0 24 24"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth="2.3"
-      strokeLinecap="round"
-      strokeLinejoin="round"
-      className={spinning ? 'animate-spin' : ''}
-      aria-hidden="true"
-    >
-      <path d="M21 12a9 9 0 1 1-2.64-6.36" />
-      <polyline points="21 3 21 9 15 9" />
-    </svg>
-  );
-}
-
-function SearchIcon() {
-  return (
-    <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.3" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-      <circle cx="11" cy="11" r="8" />
-      <path d="m21 21-4.3-4.3" />
-    </svg>
-  );
-}
 
 function loadKatexAssets(onReady) {
   if (typeof window === 'undefined' || typeof document === 'undefined') return;
@@ -192,7 +227,6 @@ function triggerBlobDownload(content, filename, mimeType) {
   document.body.appendChild(link);
   link.click();
   document.body.removeChild(link);
-  // Delay revoke slightly so Android Chrome finishes initiating the download
   setTimeout(() => {
     URL.revokeObjectURL(url);
   }, 1000);
@@ -376,26 +410,11 @@ function buildScorecardHtml({
     ? ''
     : `
       <div class="summary-grid">
-        <div class="sum-box sum-blue">
-          <div class="sum-lbl">Score</div>
-          <div class="sum-val">${score} / ${maxScore}</div>
-        </div>
-        <div class="sum-box sum-green">
-          <div class="sum-lbl">Correct</div>
-          <div class="sum-val">${correct}</div>
-        </div>
-        <div class="sum-box sum-red">
-          <div class="sum-lbl">Wrong</div>
-          <div class="sum-val">${wrong}</div>
-        </div>
-        <div class="sum-box sum-gray">
-          <div class="sum-lbl">Skipped</div>
-          <div class="sum-val">${unattempted}</div>
-        </div>
-        <div class="sum-box sum-amber">
-          <div class="sum-lbl">Accuracy</div>
-          <div class="sum-val">${acc}%</div>
-        </div>
+        <div class="sum-box"><div class="sum-lbl">Score</div><div class="sum-val">${score} / ${maxScore}</div></div>
+        <div class="sum-box sum-green"><div class="sum-lbl">Correct</div><div class="sum-val">${correct}</div></div>
+        <div class="sum-box sum-red"><div class="sum-lbl">Wrong</div><div class="sum-val">${wrong}</div></div>
+        <div class="sum-box"><div class="sum-lbl">Skipped</div><div class="sum-val">${unattempted}</div></div>
+        <div class="sum-box"><div class="sum-lbl">Accuracy</div><div class="sum-val">${acc}%</div></div>
       </div>
     `;
 
@@ -407,10 +426,7 @@ function buildScorecardHtml({
           function runPrint() {
             if (printed) return;
             printed = true;
-            try {
-              window.focus();
-              window.print();
-            } catch (e) {}
+            try { window.focus(); window.print(); } catch (e) {}
           }
           window.addEventListener('load', function () {
             var fallbackTimer = setTimeout(runPrint, 900);
@@ -428,7 +444,6 @@ function buildScorecardHtml({
       ${closeScript}`
     : '';
 
-  // Clean white print layout saves printer ink while matching Notespyq brand identity
   return `<!doctype html>
 <html lang="en">
 <head>
@@ -438,17 +453,17 @@ function buildScorecardHtml({
   <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@${KATEX_VERSION}/dist/katex.min.css" crossorigin="anonymous" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-  <link href="https://fonts.googleapis.com/css2?family=Noto+Sans:wght@400;600;700;800&family=Noto+Sans+Devanagari:wght@400;600;700;800&display=swap" rel="stylesheet" />
+  <link href="https://fonts.googleapis.com/css2?family=Newsreader:ital,opsz,wght@0,6..72,500;0,6..72,600;1,6..72,500&family=Noto+Sans:wght@400;600;700&family=Noto+Sans+Devanagari:wght@400;600;700&display=swap" rel="stylesheet" />
   <style>
     @page { size: A4; margin: 12mm; }
     * { box-sizing: border-box; }
     body {
       font-family: "Noto Sans", "Noto Sans Devanagari", system-ui, Arial, sans-serif;
-      color: #0F172A;
+      color: #1A1916;
       background: #FFFFFF;
       margin: 0;
       padding: 16px;
-      line-height: 1.45;
+      line-height: 1.48;
       font-size: 12px;
       -webkit-print-color-adjust: exact;
       print-color-adjust: exact;
@@ -458,202 +473,69 @@ function buildScorecardHtml({
       justify-content: space-between;
       align-items: center;
       gap: 10px;
-      background: #0F1D44;
-      color: #FFFFFF;
+      background: #1A1916;
+      color: #F8F6F1;
       padding: 10px 14px;
-      border-radius: 10px;
+      border-radius: 5px;
       margin-bottom: 14px;
     }
     .toolbar-btn {
-      background: #FACC15;
-      color: #0F172A;
+      background: #FFFFFF;
+      color: #1A1916;
       border: 0;
-      border-radius: 8px;
+      border-radius: 4px;
       padding: 6px 12px;
-      font-weight: 800;
+      font-weight: 700;
       font-size: 12px;
       cursor: pointer;
     }
-    .toolbar-btn-alt {
-      background: #334155;
-      color: #FFFFFF;
-      margin-left: 6px;
-    }
+    .toolbar-btn-alt { background: #3D3A34; color: #F8F6F1; margin-left: 6px; }
     .header {
-      border: 1.5px solid #1E3A8A;
-      background: linear-gradient(135deg, #EFF6FF 0%, #FFFFFF 65%, #FEFCE8 100%);
-      border-radius: 12px;
+      border: 1px solid #CBC4B6;
+      border-top: 3px solid #1A1916;
+      background: #F8F6F1;
+      border-radius: 4px;
       padding: 14px 16px;
       margin-bottom: 14px;
     }
-    .brand-row {
-      display: flex;
-      justify-content: space-between;
-      align-items: center;
-      flex-wrap: wrap;
-      gap: 8px;
-    }
-    .brand {
-      display: flex;
-      align-items: center;
-      gap: 7px;
-      font-size: 20px;
-      font-weight: 800;
-      color: #0F172A;
-    }
-    .brand-accent { color: #2563EB; }
-    .exam-pill {
-      border: 1px solid #BFDBFE;
-      background: #EFF6FF;
-      color: #1D4ED8;
-      padding: 3px 9px;
-      border-radius: 999px;
-      font-size: 10px;
-      font-weight: 800;
-      text-transform: uppercase;
-    }
-    .title {
-      font-size: 16px;
-      font-weight: 800;
-      color: #0F172A;
-      margin: 7px 0 4px;
-    }
-    .meta {
-      font-size: 11px;
-      font-weight: 600;
-      color: #475569;
-    }
-    .summary-grid {
-      display: grid;
-      grid-template-columns: repeat(5, 1fr);
-      gap: 8px;
-      margin-bottom: 14px;
-    }
-    .sum-box {
-      border: 1px solid #CBD5E1;
-      border-radius: 10px;
-      padding: 8px;
-      text-align: center;
-    }
-    .sum-lbl { font-size: 10px; font-weight: 800; text-transform: uppercase; }
-    .sum-val { font-size: 15px; font-weight: 800; margin-top: 2px; }
-    .sum-blue { background: #EFF6FF; border-color: #93C5FD; color: #1D4ED8; }
-    .sum-green { background: #ECFDF5; border-color: #6EE7B7; color: #047857; }
-    .sum-red { background: #FEF2F2; border-color: #FCA5A5; color: #B91C1C; }
-    .sum-gray { background: #F1F5F9; border-color: #CBD5E1; color: #334155; }
-    .sum-amber { background: #FFFBEB; border-color: #FCD34D; color: #92400E; }
-    .q-card {
-      border: 1px solid #CBD5E1;
-      border-radius: 10px;
-      padding: 10px 12px;
-      margin-bottom: 10px;
-      background: #FFFFFF;
-      break-inside: avoid;
-      page-break-inside: avoid;
-    }
-    .q-head {
-      display: flex;
-      justify-content: space-between;
-      align-items: center;
-      margin-bottom: 5px;
-      gap: 8px;
-    }
-    .q-meta { font-size: 11px; font-weight: 800; color: #1D4ED8; }
-    .badge {
-      font-size: 9.5px;
-      font-weight: 800;
-      padding: 2px 8px;
-      border-radius: 999px;
-      text-transform: uppercase;
-    }
-    .badge-correct { background: #DCFCE7; color: #15803D; }
-    .badge-wrong { background: #FEE2E2; color: #B91C1C; }
-    .badge-skip { background: #E2E8F0; color: #334155; }
+    .brand-row { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 8px; }
+    .brand { font-family: "Newsreader", Georgia, serif; font-size: 22px; font-weight: 600; color: #1A1916; }
+    .brand em { color: #B83227; font-style: italic; }
+    .exam-pill { border: 1px solid #CBC4B6; background: #FFFFFF; color: #1A1916; padding: 2px 8px; border-radius: 3px; font-size: 10px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.06em; }
+    .title { font-family: "Newsreader", Georgia, serif; font-size: 18px; font-weight: 500; color: #1A1916; margin: 6px 0 4px; }
+    .meta { font-size: 11px; color: #5A564E; }
+    .summary-grid { display: grid; grid-template-columns: repeat(5, 1fr); gap: 8px; margin-bottom: 14px; }
+    .sum-box { border: 1px solid #E2DDD2; border-radius: 4px; padding: 8px; text-align: center; background: #F8F6F1; }
+    .sum-lbl { font-size: 9.5px; font-weight: 700; text-transform: uppercase; color: #7E7970; letter-spacing: 0.05em; }
+    .sum-val { font-size: 15px; font-weight: 700; margin-top: 2px; }
+    .sum-green { background: #EBF4F0; border-color: #206A4E; color: #206A4E; }
+    .sum-red { background: #FAEEEC; border-color: #B83227; color: #B83227; }
+    .q-card { border: 1px solid #E2DDD2; border-radius: 4px; padding: 10px 12px; margin-bottom: 9px; background: #FFFFFF; break-inside: avoid; page-break-inside: avoid; }
+    .q-head { display: flex; justify-content: space-between; align-items: center; margin-bottom: 5px; gap: 8px; }
+    .q-meta { font-size: 10.5px; font-weight: 700; color: #5A564E; text-transform: uppercase; letter-spacing: 0.04em; }
+    .badge { font-size: 9.5px; font-weight: 700; padding: 2px 7px; border-radius: 3px; text-transform: uppercase; }
+    .badge-correct { background: #EBF4F0; color: #206A4E; }
+    .badge-wrong { background: #FAEEEC; color: #B83227; }
+    .badge-skip { background: #EFECE4; color: #5A564E; }
     .q-text { font-size: 12.5px; font-weight: 600; margin-bottom: 8px; }
     .opt-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
-    .opt {
-      border: 1px solid #E2E8F0;
-      border-radius: 8px;
-      padding: 5px 8px;
-      font-size: 11.5px;
-      background: #F8FAFC;
-    }
-    .opt-correct {
-      border: 1.5px solid #16A34A;
-      background: #DCFCE7;
-      color: #14532D;
-      font-weight: 700;
-    }
-    .opt-wrong {
-      border: 1.5px solid #DC2626;
-      background: #FEE2E2;
-      color: #7F1D1D;
-      font-weight: 700;
-    }
-    .q-foot {
-      display: flex;
-      justify-content: space-between;
-      flex-wrap: wrap;
-      gap: 8px;
-      margin-top: 7px;
-      font-size: 10.5px;
-      color: #475569;
-    }
-    .solution {
-      margin-top: 7px;
-      border: 1px solid #FCD34D;
-      background: #FFFBEB;
-      border-radius: 8px;
-      padding: 6px 8px;
-      font-size: 11px;
-      color: #78350F;
-      break-inside: avoid;
-      page-break-inside: avoid;
-    }
+    .opt { border: 1px solid #E2DDD2; border-radius: 4px; padding: 5px 8px; font-size: 11.5px; background: #F8F6F1; }
+    .opt-correct { border: 1px solid #206A4E; background: #EBF4F0; color: #174B37; font-weight: 700; }
+    .opt-wrong { border: 1px solid #B83227; background: #FAEEEC; color: #8A221A; font-weight: 700; }
+    .q-foot { display: flex; justify-content: space-between; flex-wrap: wrap; gap: 8px; margin-top: 7px; font-size: 10.5px; color: #5A564E; }
+    .solution { margin-top: 7px; border: 1px solid #E2DDD2; border-left: 3px solid #9A6700; background: #FAF2DE; border-radius: 3px; padding: 6px 8px; font-size: 11px; color: #5C3D00; break-inside: avoid; page-break-inside: avoid; }
     .page-break { page-break-before: always; break-before: page; }
-    .ak-heading {
-      font-size: 15px;
-      font-weight: 800;
-      border-bottom: 2px solid #0F172A;
-      padding-bottom: 4px;
-      margin: 0 0 10px;
-    }
-    .ak-grid {
-      display: grid;
-      grid-template-columns: repeat(5, 1fr);
-      gap: 6px;
-      margin-bottom: 12px;
-    }
-    .ak-cell {
-      border: 1px solid #CBD5E1;
-      background: #F8FAFC;
-      padding: 4px 6px;
-      text-align: center;
-      font-size: 11px;
-      border-radius: 6px;
-    }
-    .footer {
-      margin-top: 16px;
-      text-align: center;
-      font-size: 10px;
-      font-weight: 700;
-      color: #64748B;
-    }
-    @media (max-width: 560px) {
-      .opt-grid { grid-template-columns: 1fr; }
-      .summary-grid { grid-template-columns: repeat(2, 1fr); }
-    }
-    @media print {
-      body { padding: 0; }
-      .no-print { display: none !important; }
-      .opt-grid { grid-template-columns: 1fr 1fr !important; }
-      .summary-grid { grid-template-columns: repeat(5, 1fr) !important; }
-    }
+    .ak-heading { font-family: "Newsreader", Georgia, serif; font-size: 18px; font-weight: 500; border-bottom: 1.5px solid #1A1916; padding-bottom: 4px; margin: 0 0 10px; }
+    .ak-grid { display: grid; grid-template-columns: repeat(5, 1fr); gap: 6px; margin-bottom: 12px; }
+    .ak-cell { border: 1px solid #E2DDD2; background: #F8F6F1; padding: 4px 6px; text-align: center; font-size: 11px; border-radius: 3px; }
+    .footer { margin-top: 16px; text-align: center; font-size: 10px; color: #7E7970; }
+    @media (max-width: 560px) { .opt-grid { grid-template-columns: 1fr; } .summary-grid { grid-template-columns: repeat(2, 1fr); } }
+    @media print { body { padding: 0; } .no-print { display: none !important; } .opt-grid { grid-template-columns: 1fr 1fr !important; } .summary-grid { grid-template-columns: repeat(5, 1fr) !important; } }
   </style>
 </head>
 <body>
   <div class="toolbar no-print">
-    <span><strong>Notespyq PDF Ready</strong> &bull; Choose "Save as PDF" in the print dialog.</span>
+    <span><strong>NotesPYQ PDF Ready</strong> &bull; Choose &ldquo;Save as PDF&rdquo; in the print dialog.</span>
     <div>
       <button type="button" class="toolbar-btn" onclick="window.print()">Save as PDF / Print</button>
       <button type="button" class="toolbar-btn toolbar-btn-alt" onclick="window.close()">Close</button>
@@ -662,13 +544,7 @@ function buildScorecardHtml({
 
   <div class="header">
     <div class="brand-row">
-      <div class="brand">
-        <svg width="24" height="24" viewBox="0 0 24 24" fill="none" aria-hidden="true">
-          <path d="M12 3L2 8.5L12 14L22 8.5L12 3Z" fill="#2563EB" />
-          <path d="M6 11.2V16C6 16 8.5 18.5 12 18.5C15.5 18.5 18 16 18 16V11.2L12 14.5L6 11.2Z" fill="#FACC15" />
-        </svg>
-        <span>Notes<span class="brand-accent">pyq</span></span>
-      </div>
+      <div class="brand">Notes<em>PYQ</em></div>
       <div class="exam-pill">${examCode} &bull; ${isPaperOnly ? 'PRACTICE PAPER' : 'SCORECARD & SOLUTIONS'}</div>
     </div>
     <div class="title">${title}</div>
@@ -683,7 +559,7 @@ function buildScorecardHtml({
   ${itemsHtml}
   ${answerKeyHtml}
 
-  <div class="footer">notespyq.vercel.app &bull; Free Notes, PYQs, Live CBT Mocks &amp; Virtual OMR</div>
+  <div class="footer">notespyq.vercel.app &bull; Student Archive &middot; Free Notes, PYQs, Live Mocks &amp; Virtual OMR</div>
   ${printScript}
 </body>
 </html>`;
@@ -701,9 +577,7 @@ function openMockPdfWindow({ html, title }) {
       } catch (_) {}
       return 'WINDOW';
     }
-  } catch (_) {
-    // Fall through to hidden iframe fallback
-  }
+  } catch (_) {}
 
   try {
     const iframe = document.createElement('iframe');
@@ -743,9 +617,8 @@ function MathText({ text, katexReady, className = '' }) {
     const parts = safeText.split(/(\$\$[\s\S]+?\$\$|\$[^$]+\$)/g);
     return parts.map((part, idx) => {
       if (part.startsWith('$$') && part.endsWith('$$') && part.length > 4) {
-        const expr = part.slice(2, -2).trim();
         try {
-          const html = window.katex.renderToString(expr, {
+          const html = window.katex.renderToString(part.slice(2, -2).trim(), {
             throwOnError: false,
             trust: false,
             displayMode: true,
@@ -761,11 +634,9 @@ function MathText({ text, katexReady, className = '' }) {
           return <span key={idx}>{part}</span>;
         }
       }
-
       if (part.startsWith('$') && part.endsWith('$') && part.length > 2) {
-        const expr = part.slice(1, -1).trim();
         try {
-          const html = window.katex.renderToString(expr, {
+          const html = window.katex.renderToString(part.slice(1, -1).trim(), {
             throwOnError: false,
             trust: false,
             displayMode: false,
@@ -781,65 +652,11 @@ function MathText({ text, katexReady, className = '' }) {
           return <span key={idx}>{part}</span>;
         }
       }
-
       return <React.Fragment key={idx}>{part}</React.Fragment>;
     });
   }, [text, katexReady]);
 
   return <span className={`whitespace-pre-line ${className}`}>{rendered}</span>;
-}
-
-// Circular Progress Ring for Test Results (matching dashboard mockup)
-function ScoreProgressRing({ rawPct, tokens }) {
-  const clamped = Math.max(0, Math.min(100, Number(rawPct) || 0));
-  const size = 132;
-  const strokeWidth = 11;
-  const radius = (size - strokeWidth) / 2;
-  const circumference = 2 * Math.PI * radius;
-  const dashOffset = circumference - (clamped / 100) * circumference;
-  const gradId = `np-score-ring-${tokens.key || 'navy'}`;
-
-  return (
-    <div className="relative flex items-center justify-center" style={{ width: size, height: size }}>
-      <svg width={size} height={size} viewBox={`0 0 ${size} ${size}`} className="-rotate-90">
-        <defs>
-          <linearGradient id={gradId} x1="0%" y1="0%" x2="100%" y2="100%">
-            <stop offset="0%" stopColor="#10B981" />
-            <stop offset="55%" stopColor={tokens.primary} />
-            <stop offset="100%" stopColor={tokens.accent} />
-          </linearGradient>
-        </defs>
-        <circle
-          cx={size / 2}
-          cy={size / 2}
-          r={radius}
-          fill="none"
-          stroke={tokens.isDark ? 'rgba(255,255,255,0.10)' : '#E2E8F0'}
-          strokeWidth={strokeWidth}
-        />
-        <circle
-          cx={size / 2}
-          cy={size / 2}
-          r={radius}
-          fill="none"
-          stroke={`url(#${gradId})`}
-          strokeWidth={strokeWidth}
-          strokeLinecap="round"
-          strokeDasharray={circumference}
-          strokeDashoffset={dashOffset}
-          style={{ transition: 'stroke-dashoffset 0.6s ease' }}
-        />
-      </svg>
-      <div className="absolute inset-0 flex flex-col items-center justify-center text-center">
-        <span className="font-mono text-2xl font-black" style={{ color: tokens.text }}>
-          {Math.round(Number(rawPct) || 0)}%
-        </span>
-        <span className="text-[10px] font-bold uppercase tracking-wider" style={{ color: tokens.muted }}>
-          Your Score
-        </span>
-      </div>
-    </div>
-  );
 }
 
 async function safeParseJson(response) {
@@ -861,9 +678,7 @@ function formatTimer(totalSeconds) {
   const s = sec % 60;
   const mm = String(m).padStart(2, '0');
   const ss = String(s).padStart(2, '0');
-  if (h > 0) {
-    return `${String(h).padStart(2, '0')}:${mm}:${ss}`;
-  }
+  if (h > 0) return `${String(h).padStart(2, '0')}:${mm}:${ss}`;
   return `${mm}:${ss}`;
 }
 
@@ -872,30 +687,27 @@ function isOmrMode(mode) {
 }
 
 export default function LiveMocksSection({ initialMode = 'ALL', onStartLiveTest, tokens: propTokens }) {
-  const tokens = useMemo(() => resolveThemeTokens(propTokens), [propTokens]);
+  const tokens = useStationeryTokens(propTokens);
 
-  // Catalog state
   const [liveTests, setLiveTests] = useState([]);
   const [loadingList, setLoadingList] = useState(true);
   const [listError, setListError] = useState('');
-  const [modeFilter, setModeFilter] = useState(initialMode); // 'ALL' | 'CBT' | 'OMR'
+  const [modeFilter, setModeFilter] = useState(initialMode);
   const [examFilter, setExamFilter] = useState('ALL');
   const [searchQuery, setSearchQuery] = useState('');
   const [studentName, setStudentName] = useState('Aspirant');
   const [startingTestId, setStartingTestId] = useState(null);
   const [startError, setStartError] = useState('');
 
-  // KaTeX readiness
   const [katexReady, setKatexReady] = useState(false);
 
-  // Active player state
   const [playerOpen, setPlayerOpen] = useState(false);
-  const [playerView, setPlayerView] = useState('TEST'); // 'TEST' | 'RESULT'
+  const [playerView, setPlayerView] = useState('TEST');
   const [activeTest, setActiveTest] = useState(null);
   const [attemptId, setAttemptId] = useState(null);
   const [questions, setQuestions] = useState([]);
   const [currentIdx, setCurrentIdx] = useState(0);
-  const [lang, setLang] = useState('en'); // 'en' | 'hi'
+  const [lang, setLang] = useState('en');
   const [answers, setAnswers] = useState({});
   const [statuses, setStatuses] = useState({});
   const [secondsLeft, setSecondsLeft] = useState(0);
@@ -906,13 +718,11 @@ export default function LiveMocksSection({ initialMode = 'ALL', onStartLiveTest,
   const [submitting, setSubmitting] = useState(false);
   const [playerError, setPlayerError] = useState('');
 
-  // Result state
   const [resultSummary, setResultSummary] = useState(null);
   const [unlockedQuestions, setUnlockedQuestions] = useState([]);
-  const [reviewFilter, setReviewFilter] = useState('ALL'); // 'ALL' | 'CORRECT' | 'WRONG' | 'UNATTEMPTED'
+  const [reviewFilter, setReviewFilter] = useState('ALL');
   const [downloadNotice, setDownloadNotice] = useState('');
 
-  // Refs for timer & auto-save closures
   const answersRef = useRef({});
   const statusesRef = useRef({});
   const secondsLeftRef = useRef(0);
@@ -921,25 +731,11 @@ export default function LiveMocksSection({ initialMode = 'ALL', onStartLiveTest,
   const timerRef = useRef(null);
   const hasAutoSubmittedRef = useRef(false);
 
-  useEffect(() => {
-    answersRef.current = answers;
-  }, [answers]);
-
-  useEffect(() => {
-    statusesRef.current = statuses;
-  }, [statuses]);
-
-  useEffect(() => {
-    secondsLeftRef.current = secondsLeft;
-  }, [secondsLeft]);
-
-  useEffect(() => {
-    attemptIdRef.current = attemptId;
-  }, [attemptId]);
-
-  useEffect(() => {
-    activeTestRef.current = activeTest;
-  }, [activeTest]);
+  useEffect(() => { answersRef.current = answers; }, [answers]);
+  useEffect(() => { statusesRef.current = statuses; }, [statuses]);
+  useEffect(() => { secondsLeftRef.current = secondsLeft; }, [secondsLeft]);
+  useEffect(() => { attemptIdRef.current = attemptId; }, [attemptId]);
+  useEffect(() => { activeTestRef.current = activeTest; }, [activeTest]);
 
   useEffect(() => {
     loadKatexAssets(() => setKatexReady(true));
@@ -949,9 +745,7 @@ export default function LiveMocksSection({ initialMode = 'ALL', onStartLiveTest,
     if (!playerOpen) return undefined;
     const prevOverflow = document.body.style.overflow;
     document.body.style.overflow = 'hidden';
-    return () => {
-      document.body.style.overflow = prevOverflow;
-    };
+    return () => { document.body.style.overflow = prevOverflow; };
   }, [playerOpen]);
 
   const fetchLiveTests = useCallback(async () => {
@@ -964,9 +758,7 @@ export default function LiveMocksSection({ initialMode = 'ALL', onStartLiveTest,
         body: JSON.stringify({ action: 'list-tests' }),
       });
       const data = await safeParseJson(res);
-      if (!res.ok) {
-        throw new Error(data?.error || 'Could not load live mock tests.');
-      }
+      if (!res.ok) throw new Error(data?.error || 'Could not load live mock tests.');
       const activeOnly = (Array.isArray(data?.tests) ? data.tests : []).filter(
         (t) => t.is_active !== false
       );
@@ -978,14 +770,11 @@ export default function LiveMocksSection({ initialMode = 'ALL', onStartLiveTest,
     }
   }, []);
 
-  useEffect(() => {
-    fetchLiveTests();
-  }, [fetchLiveTests]);
+  useEffect(() => { fetchLiveTests(); }, [fetchLiveTests]);
 
   const modeCounts = useMemo(() => {
     const omr = liveTests.filter((t) => isOmrMode(t.mode)).length;
-    const cbt = liveTests.length - omr;
-    return { all: liveTests.length, cbt, omr };
+    return { all: liveTests.length, cbt: liveTests.length - omr, omr };
   }, [liveTests]);
 
   const testsInMode = useMemo(() => {
@@ -1015,10 +804,7 @@ export default function LiveMocksSection({ initialMode = 'ALL', onStartLiveTest,
       const code = String(t.exam_code || t.exam_name || 'GENERAL').trim();
       if (examFilter !== 'ALL' && code !== examFilter) return false;
       if (!q) return true;
-      return (
-        String(t.title || '').toLowerCase().includes(q) ||
-        code.toLowerCase().includes(q)
-      );
+      return String(t.title || '').toLowerCase().includes(q) || code.toLowerCase().includes(q);
     });
   }, [testsInMode, examFilter, searchQuery]);
 
@@ -1041,9 +827,7 @@ export default function LiveMocksSection({ initialMode = 'ALL', onStartLiveTest,
         setSaveLabel('Auto-saved');
         setTimeout(() => setSaveLabel(''), 2000);
       }
-    } catch (_) {
-      // Silent retry on next interval so flaky networks never interrupt students
-    }
+    } catch (_) {}
   }, []);
 
   const submitCurrentAttempt = useCallback(async () => {
@@ -1069,18 +853,14 @@ export default function LiveMocksSection({ initialMode = 'ALL', onStartLiveTest,
         }),
       });
       const data = await safeParseJson(res);
-      if (!res.ok) {
-        throw new Error(data?.error || 'Failed to submit mock test.');
-      }
+      if (!res.ok) throw new Error(data?.error || 'Failed to submit mock test.');
       setResultSummary(data.result || null);
       setUnlockedQuestions(Array.isArray(data.unlockedQuestions) ? data.unlockedQuestions : []);
       setReviewFilter('ALL');
       setDownloadNotice('');
       setPlayerView('RESULT');
     } catch (err) {
-      setPlayerError(
-        err.message || 'Submission failed. Your answers are preserved—please try again.'
-      );
+      setPlayerError(err.message || 'Submission failed. Your answers are preserved—please try again.');
       hasAutoSubmittedRef.current = false;
     } finally {
       setSubmitting(false);
@@ -1101,16 +881,12 @@ export default function LiveMocksSection({ initialMode = 'ALL', onStartLiveTest,
         if (prev <= 1) {
           if (!hasAutoSubmittedRef.current) {
             hasAutoSubmittedRef.current = true;
-            setTimeout(() => {
-              submitCurrentAttempt();
-            }, 0);
+            setTimeout(() => { submitCurrentAttempt(); }, 0);
           }
           return 0;
         }
         const next = prev - 1;
-        if (next % 15 === 0) {
-          saveAttemptProgress();
-        }
+        if (next % 15 === 0) saveAttemptProgress();
         return next;
       });
     }, 1000);
@@ -1137,9 +913,7 @@ export default function LiveMocksSection({ initialMode = 'ALL', onStartLiveTest,
         }),
       });
       const data = await safeParseJson(res);
-      if (!res.ok) {
-        throw new Error(data?.error || 'Could not start this mock test.');
-      }
+      if (!res.ok) throw new Error(data?.error || 'Could not start this mock test.');
 
       if (typeof onStartLiveTest === 'function') {
         onStartLiveTest(data);
@@ -1147,9 +921,7 @@ export default function LiveMocksSection({ initialMode = 'ALL', onStartLiveTest,
       }
 
       const loadedQuestions = Array.isArray(data.questions) ? data.questions : [];
-      if (loadedQuestions.length === 0) {
-        throw new Error('This mock test does not contain any questions yet.');
-      }
+      if (loadedQuestions.length === 0) throw new Error('This mock test does not contain any questions yet.');
 
       const firstKey = loadedQuestions[0].id || 'q_1';
       const initialStatuses = { [firstKey]: 'not_answered' };
@@ -1212,20 +984,20 @@ export default function LiveMocksSection({ initialMode = 'ALL', onStartLiveTest,
     };
   }, [currentQuestion, lang]);
 
-  const hasHindiTranslation = useMemo(() => {
-    return questions.some(
-      (q) => q.hi?.question && q.en?.question && q.hi.question.trim() !== q.en.question.trim()
-    );
-  }, [questions]);
+  const hasHindiTranslation = useMemo(
+    () =>
+      questions.some(
+        (q) => q.hi?.question && q.en?.question && q.hi.question.trim() !== q.en.question.trim()
+      ),
+    [questions]
+  );
 
   const markVisited = useCallback(
     (idx, nextStatusesBase) => {
       const target = questions[idx];
       if (!target) return nextStatusesBase;
       const key = target.id || `q_${idx + 1}`;
-      if (!nextStatusesBase[key]) {
-        return { ...nextStatusesBase, [key]: 'not_answered' };
-      }
+      if (!nextStatusesBase[key]) return { ...nextStatusesBase, [key]: 'not_answered' };
       return nextStatusesBase;
     },
     [questions]
@@ -1256,10 +1028,7 @@ export default function LiveMocksSection({ initialMode = 'ALL', onStartLiveTest,
   const handleSaveAndNext = () => {
     if (!currentQKey) return;
     const hasAns = Boolean(answers[currentQKey]);
-    let nextStatuses = {
-      ...statuses,
-      [currentQKey]: hasAns ? 'answered' : 'not_answered',
-    };
+    let nextStatuses = { ...statuses, [currentQKey]: hasAns ? 'answered' : 'not_answered' };
     const nextIdx = currentIdx < questions.length - 1 ? currentIdx + 1 : currentIdx;
     nextStatuses = markVisited(nextIdx, nextStatuses);
     setStatuses(nextStatuses);
@@ -1270,10 +1039,7 @@ export default function LiveMocksSection({ initialMode = 'ALL', onStartLiveTest,
   const handleMarkReviewAndNext = () => {
     if (!currentQKey) return;
     const hasAns = Boolean(answers[currentQKey]);
-    let nextStatuses = {
-      ...statuses,
-      [currentQKey]: hasAns ? 'answered_review' : 'review',
-    };
+    let nextStatuses = { ...statuses, [currentQKey]: hasAns ? 'answered_review' : 'review' };
     const nextIdx = currentIdx < questions.length - 1 ? currentIdx + 1 : currentIdx;
     nextStatuses = markVisited(nextIdx, nextStatuses);
     setStatuses(nextStatuses);
@@ -1287,7 +1053,6 @@ export default function LiveMocksSection({ initialMode = 'ALL', onStartLiveTest,
     let review = 0;
     let answeredReview = 0;
     let notVisited = 0;
-
     questions.forEach((q, idx) => {
       const key = q.id || `q_${idx + 1}`;
       const st = statuses[key];
@@ -1297,7 +1062,6 @@ export default function LiveMocksSection({ initialMode = 'ALL', onStartLiveTest,
       else if (st === 'not_answered') notAnswered += 1;
       else notVisited += 1;
     });
-
     return { answered, notAnswered, review, answeredReview, notVisited };
   }, [questions, statuses]);
 
@@ -1333,60 +1097,15 @@ export default function LiveMocksSection({ initialMode = 'ALL', onStartLiveTest,
     return Math.round(((resultSummary.correct || 0) / attempted) * 100);
   }, [resultSummary]);
 
-  const scorePct = useMemo(() => {
-    if (!resultSummary) return 0;
-    const maxS = Number(resultSummary.maxScore) || 0;
-    if (maxS <= 0) return 0;
-    return Math.round(((Number(resultSummary.score) || 0) / maxS) * 100);
-  }, [resultSummary]);
-
-  const performanceBanner = useMemo(() => {
-    if (scorePct >= 80) {
-      return {
-        label: 'Excellent Performance',
-        bg: 'rgba(16, 185, 129, 0.16)',
-        border: 'rgba(16, 185, 129, 0.45)',
-        color: tokens.isDark ? '#6EE7B7' : '#047857',
-      };
-    }
-    if (scorePct >= 60) {
-      return {
-        label: 'Strong Attempt — Keep Pushing',
-        bg: `${tokens.primary}24`,
-        border: tokens.primary,
-        color: tokens.isDark ? '#93C5FD' : '#1D4ED8',
-      };
-    }
-    if (scorePct >= 40) {
-      return {
-        label: 'Good Progress — Review Missed Topics',
-        bg: 'rgba(245, 158, 11, 0.16)',
-        border: 'rgba(245, 158, 11, 0.45)',
-        color: tokens.isDark ? '#FDE68A' : '#B45309',
-      };
-    }
-    return {
-      label: 'Keep Practising — Check Solutions Below',
-      bg: 'rgba(239, 68, 68, 0.14)',
-      border: 'rgba(239, 68, 68, 0.42)',
-      color: tokens.isDark ? '#FCA5A5' : '#B91C1C',
-    };
-  }, [scorePct, tokens]);
-
-  // Dynamic subject-wise breakdown computed from real evaluated questions
   const subjectBreakdown = useMemo(() => {
     const map = {};
     unlockedQuestions.forEach((q, idx) => {
       const name = String(q.section || 'General').trim();
       const key = q.id || `q_${idx + 1}`;
       const chosen = answers[key] || null;
-      if (!map[name]) {
-        map[name] = { name, total: 0, correct: 0, wrong: 0, skipped: 0 };
-      }
+      if (!map[name]) map[name] = { name, total: 0, correct: 0 };
       map[name].total += 1;
-      if (!chosen) map[name].skipped += 1;
-      else if (chosen === q.correctOptionId) map[name].correct += 1;
-      else map[name].wrong += 1;
+      if (chosen && chosen === q.correctOptionId) map[name].correct += 1;
     });
     return Object.values(map).map((s) => ({
       ...s,
@@ -1422,9 +1141,7 @@ export default function LiveMocksSection({ initialMode = 'ALL', onStartLiveTest,
     } else {
       const filename = `${docTitle}.html`;
       triggerBlobDownload(html, filename, 'text/html;charset=utf-8');
-      setDownloadNotice(
-        `Popup blocked — downloaded "${filename}". Open it and tap "Save as PDF / Print".`
-      );
+      setDownloadNotice(`Popup blocked — downloaded "${filename}". Open it and tap "Save as PDF / Print".`);
     }
     setTimeout(() => setDownloadNotice(''), 6000);
   };
@@ -1444,118 +1161,73 @@ export default function LiveMocksSection({ initialMode = 'ALL', onStartLiveTest,
     });
     const filename = `${safeFilename(activeTest.title)}_scorecard.html`;
     triggerBlobDownload(html, filename, 'text/html;charset=utf-8');
-    setDownloadNotice(
-      `Downloaded "${filename}". Open it in any browser and tap "Save as PDF / Print".`
-    );
+    setDownloadNotice(`Downloaded "${filename}". Open it in any browser to save as PDF.`);
     setTimeout(() => setDownloadNotice(''), 4000);
   };
 
   const handleDownloadSolvedJson = () => {
     if (!activeTest || unlockedQuestions.length === 0) return;
     const filename = `${safeFilename(activeTest.title)}_questions.json`;
-    const jsonContent = JSON.stringify(unlockedQuestions, null, 2);
-    triggerBlobDownload(jsonContent, filename, 'application/json;charset=utf-8');
-    setDownloadNotice(
-      `Downloaded "${filename}" (${unlockedQuestions.length} questions with solutions).`
-    );
+    triggerBlobDownload(JSON.stringify(unlockedQuestions, null, 2), filename, 'application/json;charset=utf-8');
+    setDownloadNotice(`Downloaded "${filename}" (${unlockedQuestions.length} questions).`);
     setTimeout(() => setDownloadNotice(''), 4000);
   };
 
-  // Circular palette button style matching mockup (green answered, gold review, red unattempted)
-  const getPaletteCircleStyle = (st, isCurrent) => {
-    const baseRing = isCurrent ? `0 0 0 2px ${tokens.surfaceSolid}, 0 0 0 4px ${tokens.accent}` : 'none';
+  const getPaletteStyle = (st, isCurrent) => {
     if (st === 'answered') {
       return {
-        backgroundColor: '#10B981',
-        color: '#052E16',
-        borderColor: '#34D399',
-        boxShadow: baseRing,
+        borderColor: isCurrent ? tokens.text : tokens.success,
+        backgroundColor: tokens.successWash,
+        color: tokens.success,
       };
     }
     if (st === 'answered_review') {
       return {
-        backgroundColor: '#7C3AED',
-        color: '#FFFFFF',
-        borderColor: '#10B981',
-        boxShadow: isCurrent ? baseRing : '0 0 0 2px #10B981',
+        borderColor: tokens.success,
+        backgroundColor: tokens.amberWash,
+        color: tokens.amber,
       };
     }
     if (st === 'review') {
       return {
-        backgroundColor: '#FACC15',
-        color: '#0F172A',
-        borderColor: '#FDE047',
-        boxShadow: baseRing,
+        borderColor: isCurrent ? tokens.text : tokens.amber,
+        backgroundColor: tokens.amberWash,
+        color: tokens.amber,
       };
     }
     if (st === 'not_answered') {
       return {
-        backgroundColor: '#EF4444',
-        color: '#FFFFFF',
-        borderColor: '#F87171',
-        boxShadow: baseRing,
+        borderColor: isCurrent ? tokens.text : tokens.danger,
+        backgroundColor: tokens.dangerWash,
+        color: tokens.danger,
       };
     }
     return {
-      backgroundColor: tokens.isDark ? 'rgba(226, 232, 240, 0.14)' : '#E2E8F0',
-      color: tokens.isDark ? '#E2E8F0' : '#334155',
-      borderColor: tokens.border,
-      boxShadow: baseRing,
+      borderColor: isCurrent ? tokens.text : tokens.borderStrong,
+      backgroundColor: tokens.sheet,
+      color: tokens.text,
     };
-  };
-
-  const inputStyle = {
-    backgroundColor: tokens.inputBg,
-    borderColor: tokens.border,
-    color: tokens.text,
   };
 
   return (
     <div className="space-y-4">
-      {/* Live Uploaded Mock Tests Glass Card */}
       <div
-        className="rounded-2xl border p-4 backdrop-blur-xl sm:p-6"
-        style={{
-          backgroundColor: tokens.surface,
-          borderColor: tokens.border,
-          boxShadow: tokens.shadow,
-        }}
+        className="space-y-4 rounded-[5px] border p-4 sm:p-5"
+        style={{ backgroundColor: tokens.sheet, borderColor: tokens.border }}
       >
         <div
-          className="mb-5 flex flex-wrap items-start justify-between gap-4 border-b pb-4"
+          className="flex flex-wrap items-start justify-between gap-3 border-b pb-3.5"
           style={{ borderColor: tokens.border }}
         >
           <div>
-            <div className="mb-2 flex flex-wrap items-center gap-2">
-              <span
-                className="rounded-full px-2.5 py-0.5 text-[10px] font-extrabold uppercase tracking-wider"
-                style={{
-                  backgroundColor: 'rgba(16, 185, 129, 0.16)',
-                  color: tokens.isDark ? '#6EE7B7' : '#047857',
-                  border: '1px solid rgba(16, 185, 129, 0.35)',
-                }}
-              >
-                Live Published Tests
-              </span>
-              <span
-                className="rounded-full px-2.5 py-0.5 text-[10px] font-extrabold uppercase tracking-wider"
-                style={{
-                  backgroundColor: `${tokens.primary}26`,
-                  color: tokens.accent,
-                  border: `1px solid ${tokens.border}`,
-                }}
-              >
-                Full Question Banks
-              </span>
-            </div>
-            <h3 className="text-lg font-extrabold tracking-tight sm:text-xl" style={{ color: tokens.text }}>
-              Uploaded CBT &amp; OMR Mock Tests{' '}
-              <span className="text-sm font-bold" style={{ color: tokens.accent }}>
-                ({liveTests.length})
-              </span>
+            <p className="np-mono text-[10.5px] font-semibold uppercase tracking-wider" style={{ color: tokens.success }}>
+              Live Uploaded Mocks
+            </p>
+            <h3 className="np-serif text-[21px] font-medium leading-snug sm:text-[23px]" style={{ color: tokens.text }}>
+              Uploaded CBT &amp; OMR Mock Tests ({liveTests.length})
             </h3>
-            <p className="mt-1 text-xs" style={{ color: tokens.muted }}>
-              Attempt tests published from Admin Desk with instant scoring, subject breakdown, solutions, and PDF export.
+            <p className="mt-0.5 text-[12.5px]" style={{ color: tokens.muted }}>
+              Attempt published tests with instant scoring, solutions, and printable PDF scorecards.
             </p>
           </div>
 
@@ -1564,33 +1236,35 @@ export default function LiveMocksSection({ initialMode = 'ALL', onStartLiveTest,
               type="text"
               value={studentName}
               onChange={(e) => setStudentName(e.target.value)}
-              placeholder="Candidate Name"
-              aria-label="Student name"
-              className="w-40 rounded-xl border px-3 py-2 text-xs font-semibold focus:outline-none"
-              style={inputStyle}
+              placeholder="Candidate name"
+              aria-label="Candidate name"
+              className="w-36 rounded-[4px] border px-2.5 py-1.5 text-[12.5px] focus:outline-none"
+              style={{
+                backgroundColor: tokens.inputBg,
+                borderColor: tokens.borderStrong,
+                color: tokens.text,
+              }}
             />
             <button
               type="button"
               onClick={fetchLiveTests}
               disabled={loadingList}
-              className="inline-flex items-center gap-1.5 rounded-xl border px-3.5 py-2 text-xs font-bold transition hover:opacity-90 disabled:opacity-60"
+              className="rounded-[4px] border px-3 py-1.5 text-[12px] font-medium transition-opacity hover:opacity-80 disabled:opacity-60"
               style={{
-                backgroundColor: tokens.surfaceSubtle,
-                borderColor: tokens.border,
+                backgroundColor: tokens.bg,
+                borderColor: tokens.borderStrong,
                 color: tokens.text,
               }}
             >
-              <RefreshIcon spinning={loadingList} />
-              <span>{loadingList ? 'Refreshing...' : 'Refresh List'}</span>
+              {loadingList ? 'Refreshing...' : 'Refresh List'}
             </button>
           </div>
         </div>
 
-        {/* Filters Row: Mode Pills + Exam Chips + Search */}
-        <div className="mb-5 space-y-3">
-          <div className="flex flex-wrap items-center gap-2">
+        <div className="space-y-2.5">
+          <div className="flex flex-wrap items-center gap-1.5">
             {[
-              { id: 'ALL', label: `All Live (${modeCounts.all})` },
+              { id: 'ALL', label: `All (${modeCounts.all})` },
               { id: 'CBT', label: `CBT (${modeCounts.cbt})` },
               { id: 'OMR', label: `OMR (${modeCounts.omr})` },
             ].map((tab) => {
@@ -1600,11 +1274,11 @@ export default function LiveMocksSection({ initialMode = 'ALL', onStartLiveTest,
                   key={tab.id}
                   type="button"
                   onClick={() => setModeFilter(tab.id)}
-                  className="rounded-full border px-3.5 py-1.5 text-xs font-bold transition hover:opacity-90"
+                  className="rounded-[4px] border px-3 py-1 text-[12px] font-medium transition-colors"
                   style={{
-                    backgroundColor: active ? tokens.primary : tokens.surfaceSubtle,
-                    borderColor: active ? tokens.accent : tokens.border,
-                    color: active ? tokens.primaryText : tokens.muted,
+                    backgroundColor: active ? tokens.text : tokens.bg,
+                    borderColor: active ? tokens.text : tokens.borderStrong,
+                    color: active ? tokens.bg : tokens.muted,
                   }}
                 >
                   {tab.label}
@@ -1614,17 +1288,15 @@ export default function LiveMocksSection({ initialMode = 'ALL', onStartLiveTest,
 
             {examFilterChips.length > 0 && (
               <>
-                <span className="mx-1 opacity-30" style={{ color: tokens.text }}>
-                  |
-                </span>
+                <span className="mx-1 opacity-40" style={{ color: tokens.faint }}>|</span>
                 <button
                   type="button"
                   onClick={() => setExamFilter('ALL')}
-                  className="rounded-full border px-3 py-1 text-[11px] font-bold transition"
+                  className="rounded-[4px] border px-2.5 py-1 text-[11.5px] font-medium"
                   style={{
-                    backgroundColor: examFilter === 'ALL' ? tokens.accent : tokens.surfaceSubtle,
-                    borderColor: examFilter === 'ALL' ? tokens.accent : tokens.border,
-                    color: examFilter === 'ALL' ? tokens.accentText : tokens.text,
+                    backgroundColor: examFilter === 'ALL' ? tokens.primaryWash : tokens.bg,
+                    borderColor: examFilter === 'ALL' ? tokens.primary : tokens.border,
+                    color: examFilter === 'ALL' ? tokens.primaryInk : tokens.muted,
                   }}
                 >
                   All Exams
@@ -1636,11 +1308,11 @@ export default function LiveMocksSection({ initialMode = 'ALL', onStartLiveTest,
                       key={code}
                       type="button"
                       onClick={() => setExamFilter(code)}
-                      className="rounded-full border px-3 py-1 text-[11px] font-bold transition"
+                      className="rounded-[4px] border px-2.5 py-1 text-[11.5px] font-medium"
                       style={{
-                        backgroundColor: active ? tokens.accent : tokens.surfaceSubtle,
-                        borderColor: active ? tokens.accent : tokens.border,
-                        color: active ? tokens.accentText : tokens.text,
+                        backgroundColor: active ? tokens.primaryWash : tokens.bg,
+                        borderColor: active ? tokens.primary : tokens.border,
+                        color: active ? tokens.primaryInk : tokens.muted,
                       }}
                     >
                       {code} ({count})
@@ -1651,60 +1323,54 @@ export default function LiveMocksSection({ initialMode = 'ALL', onStartLiveTest,
             )}
           </div>
 
-          <div
-            className="flex items-center gap-2 rounded-xl border px-3 py-2"
-            style={inputStyle}
-          >
-            <span style={{ color: tokens.subtleText }}>
-              <SearchIcon />
-            </span>
-            <input
-              type="text"
-              value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder="Search uploaded mock tests by exam or title..."
-              className="w-full bg-transparent text-xs font-semibold focus:outline-none"
-              style={{ color: tokens.text }}
-            />
-          </div>
+          <input
+            type="text"
+            value={searchQuery}
+            onChange={(e) => setSearchQuery(e.target.value)}
+            placeholder="Search uploaded mock tests by exam or title..."
+            className="w-full rounded-[4px] border px-3 py-2 text-[13px] focus:outline-none"
+            style={{
+              backgroundColor: tokens.inputBg,
+              borderColor: tokens.borderStrong,
+              color: tokens.text,
+            }}
+          />
         </div>
 
-        {/* Error Messages */}
         {(listError || startError) && (
-          <div className="mb-4 rounded-xl border border-red-500/45 bg-red-500/15 p-3.5 text-xs font-bold text-red-400">
+          <div
+            className="rounded-[4px] border p-3 text-[12.5px] font-medium"
+            style={{
+              backgroundColor: tokens.dangerWash,
+              borderColor: tokens.danger,
+              color: tokens.danger,
+            }}
+          >
             {startError || listError}
           </div>
         )}
 
-        {/* Loading / Empty / Tests Grid */}
         {loadingList ? (
           <div
-            className="rounded-2xl border border-dashed p-8 text-center text-xs font-bold"
-            style={{
-              backgroundColor: tokens.inputBg,
-              borderColor: tokens.border,
-              color: tokens.accent,
-            }}
+            className="rounded-[4px] border border-dashed p-6 text-center text-[13px]"
+            style={{ borderColor: tokens.borderStrong, color: tokens.faint, backgroundColor: tokens.bg }}
           >
             Loading published mock tests...
           </div>
         ) : filteredTests.length === 0 ? (
           <div
-            className="rounded-2xl border border-dashed p-8 text-center"
-            style={{
-              backgroundColor: tokens.inputBg,
-              borderColor: tokens.border,
-            }}
+            className="rounded-[4px] border border-dashed p-6 text-center"
+            style={{ borderColor: tokens.borderStrong, backgroundColor: tokens.bg }}
           >
-            <p className="text-sm font-extrabold" style={{ color: tokens.text }}>
+            <p className="text-[13.5px] font-medium" style={{ color: tokens.text }}>
               No published mock tests found for the selected filter.
             </p>
-            <p className="mt-1 text-xs" style={{ color: tokens.muted }}>
-              Publish a test from Admin Desk using a .JSON file, then tap Refresh List.
+            <p className="mt-1 text-[12px]" style={{ color: tokens.faint }}>
+              Publish a test from Admin Desk using a .JSON file, then select Refresh List.
             </p>
           </div>
         ) : (
-          <div className="grid grid-cols-1 items-stretch gap-4 sm:grid-cols-2 lg:grid-cols-3">
+          <div className="grid grid-cols-1 items-stretch gap-4 md:grid-cols-2 lg:grid-cols-3">
             {filteredTests.map((t) => {
               const omr = isOmrMode(t.mode);
               const modeLabel = omr ? 'OMR MODE' : 'CBT MODE';
@@ -1718,79 +1384,49 @@ export default function LiveMocksSection({ initialMode = 'ALL', onStartLiveTest,
               return (
                 <div
                   key={t.id}
-                  className="flex h-full flex-col justify-between rounded-2xl border p-4 backdrop-blur-xl transition-shadow hover:shadow-lg"
-                  style={{
-                    background: `linear-gradient(155deg, ${tokens.primary}20 0%, ${tokens.inputBg} 85%)`,
-                    borderColor: tokens.border,
-                  }}
+                  className="flex h-full flex-col justify-between gap-4 rounded-[5px] border p-4"
+                  style={{ backgroundColor: tokens.bg, borderColor: tokens.border }}
                 >
-                  <div>
-                    <div className="mb-2.5 flex flex-wrap items-center justify-between gap-2">
+                  <div className="space-y-2">
+                    <div className="np-mono flex flex-wrap items-center justify-between gap-2 text-[10.5px]">
                       <span
-                        className="rounded-lg border px-2.5 py-0.5 text-[10px] font-extrabold uppercase tracking-wide"
-                        style={{
-                          backgroundColor: tokens.surfaceSubtle,
-                          borderColor: tokens.border,
-                          color: tokens.text,
-                        }}
+                        className="rounded-[3px] border px-2 py-0.5 font-semibold"
+                        style={{ borderColor: tokens.borderStrong, color: tokens.text }}
                       >
                         {t.exam_code || t.exam_name || 'EXAM'}
                       </span>
                       <span
-                        className="rounded-full px-2.5 py-0.5 text-[10px] font-extrabold uppercase"
-                        style={{
-                          backgroundColor: omr ? 'rgba(244, 63, 94, 0.16)' : `${tokens.primary}2E`,
-                          color: omr
-                            ? tokens.isDark
-                              ? '#FDA4AF'
-                              : '#BE123C'
-                            : tokens.isDark
-                            ? '#93C5FD'
-                            : '#1D4ED8',
-                          border: `1px solid ${omr ? 'rgba(244, 63, 94, 0.35)' : tokens.border}`,
-                        }}
+                        className="uppercase tracking-wider"
+                        style={{ color: omr ? tokens.danger : tokens.primaryInk }}
                       >
                         {modeLabel}
                       </span>
                     </div>
 
-                    <h4 className="text-base font-extrabold leading-snug" style={{ color: tokens.text }}>
+                    <h4 className="np-serif text-[19px] font-medium leading-snug" style={{ color: tokens.text }}>
                       {t.title}
                     </h4>
 
                     <div
-                      className="mt-3.5 grid grid-cols-3 gap-2 rounded-xl border p-2.5 text-center"
-                      style={{
-                        backgroundColor: tokens.surfaceSubtle,
-                        borderColor: tokens.border,
-                      }}
+                      className="grid grid-cols-3 divide-x rounded-[4px] border py-2 text-center"
+                      style={{ backgroundColor: tokens.sheet, borderColor: tokens.border }}
                     >
                       <div>
-                        <div className="text-[9px] font-bold uppercase tracking-wider" style={{ color: tokens.subtleText }}>
-                          Total Qs
-                        </div>
-                        <div className="mt-0.5 text-xs font-extrabold" style={{ color: tokens.text }}>
-                          {totalQs} Qs
-                        </div>
+                        <div className="np-mono text-[9.5px] uppercase" style={{ color: tokens.faint }}>Total Qs</div>
+                        <div className="np-mono np-tnum text-[12.5px] font-semibold" style={{ color: tokens.text }}>{totalQs} Qs</div>
                       </div>
-                      <div className="border-x" style={{ borderColor: tokens.border }}>
-                        <div className="text-[9px] font-bold uppercase tracking-wider" style={{ color: tokens.subtleText }}>
-                          Duration
-                        </div>
-                        <div className="mt-0.5 text-xs font-extrabold" style={{ color: tokens.accent }}>
-                          {dur} Mins
-                        </div>
+                      <div style={{ borderColor: tokens.border }}>
+                        <div className="np-mono text-[9.5px] uppercase" style={{ color: tokens.faint }}>Duration</div>
+                        <div className="np-mono np-tnum text-[12.5px] font-semibold" style={{ color: tokens.primaryInk }}>{dur} Mins</div>
                       </div>
-                      <div>
-                        <div className="text-[9px] font-bold uppercase tracking-wider" style={{ color: tokens.subtleText }}>
-                          Negative
-                        </div>
-                        <div className="mt-0.5 text-xs font-extrabold text-rose-400">-{neg}</div>
+                      <div style={{ borderColor: tokens.border }}>
+                        <div className="np-mono text-[9.5px] uppercase" style={{ color: tokens.faint }}>Negative</div>
+                        <div className="np-mono np-tnum text-[12.5px] font-semibold" style={{ color: tokens.danger }}>-{neg}</div>
                       </div>
                     </div>
 
-                    <p className="mt-2.5 text-[11px] font-semibold" style={{ color: tokens.muted }}>
-                      +{pos} Correct • -{neg} Wrong • {maxMarks} Marks
+                    <p className="np-mono np-tnum text-[11px]" style={{ color: tokens.muted }}>
+                      +{pos} Correct &middot; -{neg} Wrong &middot; {maxMarks} Marks
                     </p>
                   </div>
 
@@ -1798,17 +1434,17 @@ export default function LiveMocksSection({ initialMode = 'ALL', onStartLiveTest,
                     type="button"
                     disabled={isStarting || totalQs === 0}
                     onClick={() => handleStartTest(t)}
-                    className="mt-4 w-full rounded-xl px-3 py-2.5 text-xs font-extrabold transition hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-55"
+                    className="min-h-[38px] w-full rounded-[4px] px-4 py-2 text-[13px] font-medium transition-opacity hover:opacity-90 disabled:opacity-50"
                     style={{
-                      backgroundColor: totalQs === 0 ? tokens.surfaceSubtle : tokens.primary,
-                      color: totalQs === 0 ? tokens.muted : tokens.primaryText,
+                      backgroundColor: totalQs === 0 ? tokens.stone : tokens.primary,
+                      color: totalQs === 0 ? tokens.faint : tokens.primaryText,
                     }}
                   >
                     {isStarting
                       ? 'Loading Test Paper...'
                       : totalQs === 0
                       ? 'No Questions Yet'
-                      : `Start ${omr ? 'Mock Test' : 'CBT Mock Test'} →`}
+                      : `Start ${omr ? 'Mock Test' : 'CBT Mock Test'} \u2192`}
                   </button>
                 </div>
               );
@@ -1817,460 +1453,320 @@ export default function LiveMocksSection({ initialMode = 'ALL', onStartLiveTest,
         )}
       </div>
 
-      {/* Full-Screen Glassmorphic Bilingual CBT Player & Results Dashboard */}
+      {/* Full-Screen Stationery CBT Player & Scorecard */}
       {playerOpen && activeTest && (
         <div
-          className="fixed inset-0 z-[100] flex flex-col"
-          style={{
-            background: tokens.bgGradient,
-            color: tokens.text,
-          }}
+          className="fixed inset-0 z-50 flex items-center justify-center p-2 sm:p-4"
+          style={{ backgroundColor: 'rgba(26, 25, 22, 0.62)', backdropFilter: 'blur(2px)' }}
         >
-          {/* Top Glass Header */}
           <div
-            className="flex flex-wrap items-center justify-between gap-2 border-b px-3 py-2.5 backdrop-blur-xl sm:px-5"
+            className="flex h-[94vh] w-full max-w-6xl flex-col overflow-hidden rounded-[6px] border"
             style={{
-              backgroundColor: tokens.navBg,
-              borderColor: tokens.border,
+              backgroundColor: tokens.sheet,
+              borderColor: tokens.borderStrong,
+              boxShadow: tokens.shadow,
             }}
           >
-            <div className="flex min-w-0 items-center gap-2.5">
-              <div className="hidden shrink-0 items-center gap-1.5 sm:flex">
-                <CapLogoIcon color={tokens.accent} size={22} />
-                <span className="text-sm font-black tracking-tight" style={{ color: tokens.text }}>
-                  Notes<span style={{ color: tokens.accent }}>pyq</span>
-                </span>
-              </div>
-              <span
-                className="shrink-0 rounded-full px-2.5 py-0.5 text-[10px] font-extrabold uppercase"
-                style={{
-                  backgroundColor: `${tokens.primary}30`,
-                  color: tokens.accent,
-                  border: `1px solid ${tokens.border}`,
-                }}
-              >
-                {activeTest.exam_code || activeTest.exam_name || 'EXAM'}
-              </span>
+            {/* Header */}
+            <div
+              className="flex flex-wrap items-center justify-between gap-2 border-b px-4 py-3 sm:px-5"
+              style={{ backgroundColor: tokens.bg, borderColor: tokens.border }}
+            >
               <div className="min-w-0">
-                <h2 className="truncate text-xs font-extrabold sm:text-sm" style={{ color: tokens.text }}>
+                <span className="np-mono text-[10.5px] font-semibold uppercase tracking-wider" style={{ color: tokens.primaryInk }}>
+                  {activeTest.exam_code || activeTest.exam_name || 'EXAM'} &middot; +{Number(activeTest.positive_marks) || 1} / -{Number(activeTest.negative_marks) || 0}
+                  {saveLabel && playerView === 'TEST' ? ` \u00b7 ${saveLabel}` : ''}
+                </span>
+                <h2 className="np-serif truncate text-[19px] font-medium" style={{ color: tokens.text }}>
                   {activeTest.title}
                 </h2>
-                <p className="text-[10px] font-medium" style={{ color: tokens.muted }}>
-                  Candidate: {studentName.trim() || 'Aspirant'}
-                  {saveLabel && playerView === 'TEST' ? ` • ${saveLabel}` : ''}
-                </p>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2">
+                {hasHindiTranslation && (
+                  <button
+                    type="button"
+                    onClick={() => setLang((prev) => (prev === 'en' ? 'hi' : 'en'))}
+                    className="rounded-[4px] border px-2.5 py-1.5 text-[12px] font-medium"
+                    style={{ borderColor: tokens.borderStrong, backgroundColor: tokens.sheet, color: tokens.text }}
+                  >
+                    {lang === 'en' ? 'EN / \u0939\u093f\u0902\u0926\u0940' : '\u0939\u093f\u0902\u0926\u0940 / EN'}
+                  </button>
+                )}
+
+                {playerView === 'TEST' && (
+                  <>
+                    <span
+                      className="np-mono np-tnum rounded-[4px] border px-2.5 py-1.5 text-[12.5px] font-semibold"
+                      style={{
+                        borderColor: secondsLeft <= 300 ? tokens.danger : tokens.borderStrong,
+                        backgroundColor: secondsLeft <= 300 ? tokens.dangerWash : tokens.stone,
+                        color: secondsLeft <= 300 ? tokens.danger : tokens.text,
+                      }}
+                    >
+                      {formatTimer(secondsLeft)}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setShowMobilePalette((prev) => !prev)}
+                      className="rounded-[4px] border px-2.5 py-1.5 text-[12px] font-medium lg:hidden"
+                      style={{ borderColor: tokens.borderStrong, backgroundColor: tokens.sheet, color: tokens.text }}
+                    >
+                      Palette ({paletteCounts.answered + paletteCounts.answeredReview}/{questions.length})
+                    </button>
+                    <button
+                      type="button"
+                      disabled={submitting}
+                      onClick={() => setShowSubmitConfirm(true)}
+                      className="rounded-[4px] px-3.5 py-1.5 text-[12px] font-medium text-white disabled:opacity-60"
+                      style={{ backgroundColor: tokens.successSolid }}
+                    >
+                      {submitting ? 'Submitting...' : 'Submit'}
+                    </button>
+                  </>
+                )}
+
+                <button
+                  type="button"
+                  onClick={() => (playerView === 'TEST' ? setShowExitConfirm(true) : handleClosePlayer())}
+                  className="rounded-[4px] border px-3 py-1.5 text-[12px] font-medium"
+                  style={{ borderColor: tokens.borderStrong, color: tokens.muted }}
+                >
+                  {playerView === 'TEST' ? 'Exit' : 'Close'}
+                </button>
               </div>
             </div>
 
-            <div className="flex items-center gap-2">
-              {hasHindiTranslation && (
-                <button
-                  type="button"
-                  onClick={() => setLang((prev) => (prev === 'en' ? 'hi' : 'en'))}
-                  className="rounded-full border px-2.5 py-1 text-[11px] font-bold transition hover:opacity-90"
+            {playerError && (
+              <div
+                className="border-b px-4 py-2 text-[12.5px] font-medium"
+                style={{ borderColor: tokens.danger, backgroundColor: tokens.dangerWash, color: tokens.danger }}
+              >
+                Error: {playerError}
+              </div>
+            )}
+
+            {playerView === 'TEST' && currentQuestion ? (
+              <div className="relative flex flex-1 overflow-hidden">
+                <div className="flex flex-1 flex-col overflow-hidden">
+                  {sections.length > 1 && (
+                    <div
+                      className="flex items-center gap-1.5 overflow-x-auto border-b px-4 py-2"
+                      style={{ borderColor: tokens.border, backgroundColor: tokens.stone }}
+                    >
+                      {sections.map((sec) => {
+                        const active = (currentQuestion.section || 'General').trim() === sec.name;
+                        return (
+                          <button
+                            key={sec.name}
+                            type="button"
+                            onClick={() => jumpToQuestion(sec.firstIndex)}
+                            className="shrink-0 rounded-[4px] border px-2.5 py-1 text-[11.5px] font-medium"
+                            style={{
+                              backgroundColor: active ? tokens.text : tokens.sheet,
+                              borderColor: active ? tokens.text : tokens.borderStrong,
+                              color: active ? tokens.bg : tokens.muted,
+                            }}
+                          >
+                            {sec.name} ({sec.count})
+                          </button>
+                        );
+                      })}
+                    </div>
+                  )}
+
+                  <div className="flex-1 overflow-y-auto p-5 sm:p-6">
+                    <div
+                      className="np-mono mb-4 flex items-center justify-between border-b pb-2 text-[11px]"
+                      style={{ borderColor: tokens.border }}
+                    >
+                      <span style={{ color: tokens.primaryInk }}>
+                        Question {currentIdx + 1} of {questions.length} &middot; {currentQuestion.section || 'General'}
+                      </span>
+                      <span style={{ color: tokens.faint }}>Single Choice MCQ</span>
+                    </div>
+
+                    <div className="mb-5 text-[15px] font-medium leading-relaxed sm:text-[16px]" style={{ color: tokens.text }}>
+                      <MathText text={localizedCurrent.question} katexReady={katexReady} />
+                    </div>
+
+                    <div className="space-y-2.5">
+                      {localizedCurrent.options.map((opt) => {
+                        const selected = answers[currentQKey] === opt.id;
+                        return (
+                          <button
+                            key={opt.id}
+                            type="button"
+                            onClick={() => handleSelectOption(opt.id)}
+                            className="flex w-full items-start gap-3 rounded-[4px] border px-3.5 py-3 text-left text-[13.5px] transition-colors"
+                            style={{
+                              borderColor: selected ? tokens.primary : tokens.borderStrong,
+                              backgroundColor: selected ? tokens.primaryWash : tokens.bg,
+                              color: tokens.text,
+                            }}
+                          >
+                            <span
+                              className="np-mono flex h-6 w-6 shrink-0 items-center justify-center rounded-full border text-[11.5px] font-semibold"
+                              style={{
+                                backgroundColor: selected ? tokens.primary : tokens.sheet,
+                                borderColor: selected ? tokens.primary : tokens.borderStrong,
+                                color: selected ? tokens.primaryText : tokens.muted,
+                              }}
+                            >
+                              {opt.id}
+                            </span>
+                            <span className="pt-0.5">
+                              <MathText text={opt.text} katexReady={katexReady} />
+                            </span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+
+                  <div
+                    className="flex flex-wrap items-center justify-between gap-2 border-t px-4 py-3 sm:px-5"
+                    style={{ borderColor: tokens.border, backgroundColor: tokens.bg }}
+                  >
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={handleMarkReviewAndNext}
+                        className="rounded-[4px] border px-3 py-1.5 text-[12px] font-medium"
+                        style={{
+                          borderColor: tokens.amber,
+                          backgroundColor: tokens.amberWash,
+                          color: tokens.amber,
+                        }}
+                      >
+                        Mark &amp; Next
+                      </button>
+                      <button
+                        type="button"
+                        onClick={handleClearResponse}
+                        className="rounded-[4px] border px-3 py-1.5 text-[12px] font-medium"
+                        style={{ borderColor: tokens.border, color: tokens.muted }}
+                      >
+                        Clear
+                      </button>
+                    </div>
+
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        disabled={currentIdx === 0}
+                        onClick={() => jumpToQuestion(currentIdx - 1)}
+                        className="rounded-[4px] border px-3.5 py-1.5 text-[12.5px] font-medium disabled:opacity-40"
+                        style={{ borderColor: tokens.borderStrong, color: tokens.text }}
+                      >
+                        &larr; Prev
+                      </button>
+                      {currentIdx < questions.length - 1 ? (
+                        <button
+                          type="button"
+                          onClick={handleSaveAndNext}
+                          className="rounded-[4px] px-4 py-1.5 text-[12.5px] font-medium"
+                          style={{ backgroundColor: tokens.primary, color: tokens.primaryText }}
+                        >
+                          Save &amp; Next &rarr;
+                        </button>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => setShowSubmitConfirm(true)}
+                          className="rounded-[4px] px-4 py-1.5 text-[12.5px] font-medium text-white"
+                          style={{ backgroundColor: tokens.successSolid }}
+                        >
+                          Submit Test
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                </div>
+
+                {/* Question Palette */}
+                <aside
+                  className={`${
+                    showMobilePalette ? 'absolute inset-y-0 right-0 z-30 flex w-72 max-w-[85vw]' : 'hidden'
+                  } flex-col border-l p-4 lg:static lg:flex lg:w-72`}
                   style={{
-                    backgroundColor: tokens.surfaceSubtle,
+                    backgroundColor: tokens.stone,
                     borderColor: tokens.border,
-                    color: tokens.text,
+                    boxShadow: showMobilePalette ? tokens.shadow : 'none',
                   }}
                 >
-                  {lang === 'en' ? 'EN / हिन्दी' : 'हिन्दी / EN'}
-                </button>
-              )}
-
-              {playerView === 'TEST' && (
-                <>
-                  <div
-                    className="inline-flex items-center gap-1.5 rounded-full border px-3 py-1 font-mono text-xs font-black"
-                    style={{
-                      backgroundColor: secondsLeft <= 300 ? 'rgba(239, 68, 68, 0.22)' : tokens.surfaceSubtle,
-                      borderColor: secondsLeft <= 300 ? '#F87171' : tokens.border,
-                      color: secondsLeft <= 300 ? '#FCA5A5' : tokens.accent,
-                    }}
-                  >
-                    <ClockIcon size={13} />
-                    <span>{formatTimer(secondsLeft)}</span>
+                  <div className="mb-3 flex items-center justify-between">
+                    <span className="np-mono text-[10.5px] uppercase tracking-wider" style={{ color: tokens.faint }}>
+                      Question Palette
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setShowMobilePalette(false)}
+                      className="rounded-[3px] border px-2 py-0.5 text-[11px] lg:hidden"
+                      style={{ borderColor: tokens.borderStrong, backgroundColor: tokens.sheet, color: tokens.text }}
+                    >
+                      Close
+                    </button>
                   </div>
-                  <button
-                    type="button"
-                    onClick={() => setShowMobilePalette((prev) => !prev)}
-                    className="rounded-full border px-2.5 py-1 text-[11px] font-bold lg:hidden"
-                    style={{
-                      backgroundColor: tokens.surfaceSubtle,
-                      borderColor: tokens.border,
-                      color: tokens.text,
-                    }}
+
+                  <div className="flex-1 overflow-y-auto pr-1">
+                    <div className="grid grid-cols-5 gap-2">
+                      {questions.map((q, idx) => {
+                        const key = q.id || `q_${idx + 1}`;
+                        return (
+                          <button
+                            key={key}
+                            type="button"
+                            onClick={() => jumpToQuestion(idx)}
+                            className="np-mono np-tnum h-9 rounded-[4px] border text-[12px] font-semibold transition-colors"
+                            style={getPaletteStyle(statuses[key], idx === currentIdx)}
+                          >
+                            {idx + 1}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+
+                  <div
+                    className="mt-3 grid grid-cols-2 gap-1.5 rounded-[4px] border p-2.5 text-[10.5px]"
+                    style={{ backgroundColor: tokens.sheet, borderColor: tokens.border, color: tokens.muted }}
                   >
-                    Palette ({paletteCounts.answered + paletteCounts.answeredReview}/{questions.length})
-                  </button>
+                    <div>Answered: <strong>{paletteCounts.answered}</strong></div>
+                    <div>Marked: <strong>{paletteCounts.review}</strong></div>
+                    <div>Not Ans: <strong>{paletteCounts.notAnswered}</strong></div>
+                    <div>Ans &amp; Rev: <strong>{paletteCounts.answeredReview}</strong></div>
+                    <div className="col-span-2">Not Visited: <strong>{paletteCounts.notVisited}</strong></div>
+                  </div>
+
                   <button
                     type="button"
                     disabled={submitting}
                     onClick={() => setShowSubmitConfirm(true)}
-                    className="rounded-full bg-rose-600 px-3.5 py-1.5 text-[11px] font-extrabold text-white transition hover:bg-rose-700 disabled:opacity-60"
+                    className="mt-3 min-h-[40px] w-full rounded-[4px] px-4 py-2 text-[13px] font-medium disabled:opacity-60"
+                    style={{ backgroundColor: tokens.text, color: tokens.bg }}
                   >
-                    {submitting ? 'Submitting...' : 'End Test'}
+                    {submitting ? 'Evaluating...' : 'Finish & Evaluate Scorecard'}
                   </button>
-                </>
-              )}
-
-              <button
-                type="button"
-                onClick={() => (playerView === 'TEST' ? setShowExitConfirm(true) : handleClosePlayer())}
-                className="rounded-full border px-3 py-1 text-[11px] font-bold transition hover:opacity-90"
-                style={{
-                  backgroundColor: tokens.surfaceSubtle,
-                  borderColor: tokens.border,
-                  color: tokens.muted,
-                }}
-              >
-                {playerView === 'TEST' ? 'Exit' : 'Close'}
-              </button>
-            </div>
-          </div>
-
-          {playerError && (
-            <div className="border-b border-red-500/45 bg-red-500/15 px-4 py-2 text-xs font-bold text-red-400">
-              Error: {playerError}
-            </div>
-          )}
-
-          {playerView === 'TEST' && currentQuestion ? (
-            <div className="relative flex flex-1 overflow-hidden p-2.5 sm:p-4 lg:gap-4">
-              {/* Left Question Workspace Glass Card */}
-              <div
-                className="flex flex-1 flex-col overflow-hidden rounded-2xl border backdrop-blur-xl"
-                style={{
-                  backgroundColor: tokens.surface,
-                  borderColor: tokens.border,
-                  boxShadow: tokens.shadow,
-                }}
-              >
-                {/* Section Tabs */}
-                {sections.length > 1 && (
-                  <div
-                    className="flex items-center gap-1.5 overflow-x-auto border-b px-3 py-2.5 sm:px-5"
-                    style={{
-                      borderColor: tokens.border,
-                      backgroundColor: tokens.surfaceSubtle,
-                    }}
-                  >
-                    {sections.map((sec) => {
-                      const isActiveSec = (currentQuestion.section || 'General').trim() === sec.name;
-                      return (
-                        <button
-                          key={sec.name}
-                          type="button"
-                          onClick={() => jumpToQuestion(sec.firstIndex)}
-                          className="shrink-0 rounded-full border px-3 py-1 text-[11px] font-bold transition"
-                          style={{
-                            backgroundColor: isActiveSec ? tokens.primary : 'transparent',
-                            borderColor: isActiveSec ? tokens.accent : tokens.border,
-                            color: isActiveSec ? tokens.primaryText : tokens.muted,
-                          }}
-                        >
-                          {sec.name} ({sec.count})
-                        </button>
-                      );
-                    })}
-                  </div>
-                )}
-
-                {/* Question Body */}
-                <div className="flex-1 overflow-y-auto p-4 sm:p-6">
-                  <div
-                    className="mb-5 flex flex-wrap items-center justify-between gap-2 border-b pb-3"
-                    style={{ borderColor: tokens.border }}
-                  >
-                    <div className="flex flex-wrap items-center gap-2">
-                      <span
-                        className="rounded-full px-3 py-1 font-mono text-xs font-extrabold"
-                        style={{
-                          backgroundColor: `${tokens.primary}26`,
-                          color: tokens.accent,
-                          border: `1px solid ${tokens.border}`,
-                        }}
-                      >
-                        Question {currentIdx + 1} of {questions.length}
-                      </span>
-                      <span
-                        className="rounded-full border px-2.5 py-0.5 text-[11px] font-bold"
-                        style={{
-                          backgroundColor: tokens.surfaceSubtle,
-                          borderColor: tokens.border,
-                          color: tokens.muted,
-                        }}
-                      >
-                        {currentQuestion.section || 'General'}
-                      </span>
-                    </div>
-                    <div className="flex items-center gap-1.5 font-mono text-xs font-black">
-                      <span
-                        className="rounded-full px-2.5 py-0.5"
-                        style={{
-                          backgroundColor: 'rgba(16, 185, 129, 0.16)',
-                          color: tokens.isDark ? '#6EE7B7' : '#047857',
-                        }}
-                      >
-                        +{Number(activeTest.positive_marks) || 1}
-                      </span>
-                      <span
-                        className="rounded-full px-2.5 py-0.5"
-                        style={{
-                          backgroundColor: 'rgba(239, 68, 68, 0.16)',
-                          color: tokens.isDark ? '#FCA5A5' : '#B91C1C',
-                        }}
-                      >
-                        -{Number(activeTest.negative_marks) || 0}
-                      </span>
-                    </div>
-                  </div>
-
-                  <div
-                    className="mb-6 text-sm font-semibold leading-relaxed sm:text-base"
-                    style={{ color: tokens.text }}
-                  >
-                    <MathText text={localizedCurrent.question} katexReady={katexReady} />
-                  </div>
-
-                  <div className="space-y-3">
-                    {localizedCurrent.options.map((opt) => {
-                      const isSelected = answers[currentQKey] === opt.id;
-                      return (
-                        <button
-                          key={opt.id}
-                          type="button"
-                          onClick={() => handleSelectOption(opt.id)}
-                          className="flex w-full items-start gap-3 rounded-2xl border p-3.5 text-left transition"
-                          style={{
-                            background: isSelected
-                              ? `linear-gradient(90deg, ${tokens.primary}45 0%, ${tokens.primary}20 100%)`
-                              : tokens.inputBg,
-                            borderColor: isSelected ? tokens.accent : tokens.border,
-                            boxShadow: isSelected ? `0 0 0 1px ${tokens.accent}55` : 'none',
-                          }}
-                        >
-                          <span
-                            className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full border font-mono text-xs font-extrabold transition"
-                            style={{
-                              backgroundColor: isSelected ? tokens.accent : tokens.surfaceSubtle,
-                              borderColor: isSelected ? tokens.accent : tokens.border,
-                              color: isSelected ? tokens.accentText : tokens.muted,
-                            }}
-                          >
-                            {opt.id}
-                          </span>
-                          <span className="pt-0.5 text-sm font-medium" style={{ color: tokens.text }}>
-                            <MathText text={opt.text} katexReady={katexReady} />
-                          </span>
-                        </button>
-                      );
-                    })}
-                  </div>
-                </div>
-
-                {/* Bottom Action Controls */}
-                <div
-                  className="flex flex-wrap items-center justify-between gap-2 border-t px-3 py-3 sm:px-5"
-                  style={{
-                    borderColor: tokens.border,
-                    backgroundColor: tokens.surfaceSubtle,
-                  }}
-                >
-                  <div className="flex flex-wrap items-center gap-2">
-                    <button
-                      type="button"
-                      onClick={handleMarkReviewAndNext}
-                      className="rounded-xl border px-3 py-2 text-[11px] font-bold transition hover:opacity-90 sm:text-xs"
-                      style={{
-                        backgroundColor: 'rgba(250, 204, 21, 0.14)',
-                        borderColor: 'rgba(250, 204, 21, 0.45)',
-                        color: tokens.isDark ? '#FDE047' : '#A16207',
-                      }}
-                    >
-                      Mark for Review &amp; Next
-                    </button>
-                    <button
-                      type="button"
-                      onClick={handleClearResponse}
-                      className="rounded-xl border px-3 py-2 text-[11px] font-bold transition hover:opacity-90 sm:text-xs"
-                      style={{
-                        backgroundColor: tokens.inputBg,
-                        borderColor: tokens.border,
-                        color: tokens.muted,
-                      }}
-                    >
-                      Clear
-                    </button>
-                  </div>
-
-                  <div className="flex items-center gap-2">
-                    <button
-                      type="button"
-                      disabled={currentIdx === 0}
-                      onClick={() => jumpToQuestion(currentIdx - 1)}
-                      className="rounded-xl border px-3.5 py-2 text-[11px] font-bold transition hover:opacity-90 disabled:opacity-40 sm:text-xs"
-                      style={{
-                        backgroundColor: tokens.inputBg,
-                        borderColor: tokens.border,
-                        color: tokens.text,
-                      }}
-                    >
-                      ← Prev
-                    </button>
-                    {currentIdx < questions.length - 1 ? (
-                      <button
-                        type="button"
-                        onClick={handleSaveAndNext}
-                        className="rounded-xl px-4 py-2 text-[11px] font-extrabold transition hover:opacity-90 sm:text-xs"
-                        style={{
-                          backgroundColor: tokens.primary,
-                          color: tokens.primaryText,
-                        }}
-                      >
-                        Save &amp; Next →
-                      </button>
-                    ) : (
-                      <button
-                        type="button"
-                        onClick={() => setShowSubmitConfirm(true)}
-                        className="rounded-xl bg-emerald-600 px-4 py-2 text-[11px] font-extrabold text-white transition hover:bg-emerald-700 sm:text-xs"
-                      >
-                        Submit Test
-                      </button>
-                    )}
-                  </div>
-                </div>
+                </aside>
               </div>
-
-              {/* Right Question Palette Glass Panel (Circular numbered buttons like mockup) */}
-              <aside
-                className={`${
-                  showMobilePalette
-                    ? 'absolute inset-y-2.5 right-2.5 z-30 flex w-72 max-w-[85vw]'
-                    : 'hidden'
-                } flex-col rounded-2xl border p-4 backdrop-blur-xl lg:static lg:flex lg:w-80`}
-                style={{
-                  backgroundColor: showMobilePalette ? tokens.surfaceSolid : tokens.surface,
-                  borderColor: tokens.border,
-                  boxShadow: tokens.shadow,
-                }}
-              >
-                <div className="mb-3 flex items-center justify-between">
-                  <h3 className="text-sm font-extrabold" style={{ color: tokens.text }}>
-                    Question Palette
-                  </h3>
-                  <button
-                    type="button"
-                    onClick={() => setShowMobilePalette(false)}
-                    className="rounded-full border px-2.5 py-0.5 text-[11px] font-bold lg:hidden"
-                    style={{
-                      backgroundColor: tokens.surfaceSubtle,
-                      borderColor: tokens.border,
-                      color: tokens.text,
-                    }}
-                  >
-                    Close
-                  </button>
-                </div>
-
-                {/* Circular Number Grid */}
-                <div className="flex-1 overflow-y-auto px-1 py-1">
-                  <div className="grid grid-cols-5 gap-2.5">
-                    {questions.map((q, idx) => {
-                      const key = q.id || `q_${idx + 1}`;
-                      const st = statuses[key];
-                      const circleStyle = getPaletteCircleStyle(st, idx === currentIdx);
-                      return (
-                        <button
-                          key={key}
-                          type="button"
-                          onClick={() => jumpToQuestion(idx)}
-                          className="mx-auto flex h-9 w-9 items-center justify-center rounded-full border font-mono text-xs font-extrabold transition hover:scale-105"
-                          style={circleStyle}
-                        >
-                          {idx + 1}
-                        </button>
-                      );
-                    })}
-                  </div>
-                </div>
-
-                {/* Circular Legend */}
+            ) : (
+              /* Evaluated Scorecard & Solutions */
+              <div className="flex-1 space-y-5 overflow-y-auto p-4 sm:p-6">
                 <div
-                  className="mt-3 grid grid-cols-2 gap-2 rounded-xl border p-3 text-[11px] font-semibold"
-                  style={{
-                    backgroundColor: tokens.inputBg,
-                    borderColor: tokens.border,
-                    color: tokens.muted,
-                  }}
-                >
-                  <div className="flex items-center gap-2">
-                    <span className="h-3 w-3 rounded-full bg-emerald-500" />
-                    <span>Answered ({paletteCounts.answered})</span>
-                  </div>
-                  <div className="flex items-center gap-2">
-                    <span className="h-3 w-3 rounded-full bg-yellow-400" />
-                    <span>Marked ({paletteCounts.review})</span>
-                  </div>
-                  <div className="flex items-center gap-2">
-                    <span className="h-3 w-3 rounded-full bg-red-500" />
-                    <span>Not Ans ({paletteCounts.notAnswered})</span>
-                  </div>
-                  <div className="flex items-center gap-2">
-                    <span className="h-3 w-3 rounded-full border-2 border-emerald-400 bg-violet-600" />
-                    <span>Ans &amp; Rev ({paletteCounts.answeredReview})</span>
-                  </div>
-                  <div className="col-span-2 flex items-center gap-2">
-                    <span
-                      className="h-3 w-3 rounded-full border"
-                      style={{
-                        backgroundColor: tokens.isDark ? 'rgba(226,232,240,0.2)' : '#CBD5E1',
-                        borderColor: tokens.border,
-                      }}
-                    />
-                    <span>Not Visited ({paletteCounts.notVisited})</span>
-                  </div>
-                </div>
-
-                <button
-                  type="button"
-                  disabled={submitting}
-                  onClick={() => setShowSubmitConfirm(true)}
-                  className="mt-3 w-full rounded-xl bg-emerald-600 py-2.5 text-xs font-extrabold text-white transition hover:bg-emerald-700 disabled:opacity-60"
-                >
-                  {submitting ? 'Evaluating...' : 'Finish & View Results'}
-                </button>
-              </aside>
-            </div>
-          ) : (
-            /* Test Results / Scorecard Glass Dashboard (inspired by mockup center panel) */
-            <div className="flex-1 overflow-y-auto p-3 sm:p-6">
-              <div className="mx-auto max-w-5xl space-y-5">
-                <div
-                  className="rounded-3xl border p-5 backdrop-blur-xl sm:p-6"
-                  style={{
-                    backgroundColor: tokens.surface,
-                    borderColor: tokens.border,
-                    boxShadow: tokens.shadow,
-                  }}
+                  className="space-y-4 rounded-[5px] border p-5"
+                  style={{ backgroundColor: tokens.bg, borderColor: tokens.border }}
                 >
                   <div
-                    className="mb-5 flex flex-wrap items-center justify-between gap-3 border-b pb-4"
+                    className="flex flex-wrap items-center justify-between gap-3 border-b pb-3"
                     style={{ borderColor: tokens.border }}
                   >
                     <div>
-                      <span
-                        className="inline-block rounded-full px-2.5 py-0.5 text-[10px] font-extrabold uppercase tracking-wider"
-                        style={{
-                          backgroundColor: 'rgba(16, 185, 129, 0.16)',
-                          color: tokens.isDark ? '#6EE7B7' : '#047857',
-                        }}
-                      >
-                        Test Results
-                      </span>
-                      <h3 className="mt-1 text-xl font-extrabold sm:text-2xl" style={{ color: tokens.text }}>
-                        {activeTest.title}
+                      <p className="np-mono text-[10.5px] font-semibold uppercase tracking-wider" style={{ color: tokens.success }}>
+                        Test Evaluated
+                      </p>
+                      <h3 className="np-serif text-[22px] font-medium" style={{ color: tokens.text }}>
+                        {activeTest.title} &mdash; Scorecard
                       </h3>
                     </div>
 
@@ -2278,84 +1774,53 @@ export default function LiveMocksSection({ initialMode = 'ALL', onStartLiveTest,
                       <button
                         type="button"
                         onClick={() => handleDownloadPdf('SCORECARD')}
-                        className="inline-flex items-center gap-1.5 rounded-full px-4 py-2 text-xs font-extrabold transition hover:opacity-90"
-                        style={{
-                          backgroundColor: tokens.accent,
-                          color: tokens.accentText,
-                        }}
+                        className="rounded-[4px] px-3.5 py-1.5 text-[12px] font-medium"
+                        style={{ backgroundColor: tokens.primary, color: tokens.primaryText }}
                       >
-                        <DownloadIcon size={13} />
-                        <span>Download PDF</span>
+                        Download PDF
                       </button>
                       <button
                         type="button"
                         onClick={() => handleDownloadPdf('PAPER')}
-                        className="rounded-full border px-3.5 py-2 text-xs font-bold transition hover:opacity-90"
-                        style={{
-                          backgroundColor: tokens.surfaceSubtle,
-                          borderColor: tokens.border,
-                          color: tokens.text,
-                        }}
+                        className="rounded-[4px] border px-3 py-1.5 text-[12px] font-medium"
+                        style={{ borderColor: tokens.borderStrong, backgroundColor: tokens.sheet, color: tokens.text }}
                       >
                         Paper PDF
                       </button>
                       <button
                         type="button"
                         onClick={handleDownloadScorecardHtml}
-                        className="rounded-full border px-3 py-2 text-xs font-bold transition hover:opacity-90"
-                        style={{
-                          backgroundColor: tokens.inputBg,
-                          borderColor: tokens.border,
-                          color: tokens.muted,
-                        }}
+                        className="rounded-[4px] border px-2.5 py-1.5 text-[12px] font-medium"
+                        style={{ borderColor: tokens.border, color: tokens.muted }}
                       >
                         .html
                       </button>
                       <button
                         type="button"
                         onClick={handleDownloadSolvedJson}
-                        className="rounded-full border px-3 py-2 text-xs font-bold transition hover:opacity-90"
-                        style={{
-                          backgroundColor: tokens.inputBg,
-                          borderColor: tokens.border,
-                          color: tokens.muted,
-                        }}
+                        className="rounded-[4px] border px-2.5 py-1.5 text-[12px] font-medium"
+                        style={{ borderColor: tokens.border, color: tokens.muted }}
                       >
                         .json
                       </button>
                       <button
                         type="button"
                         onClick={() => handleStartTest(activeTest)}
-                        className="rounded-full px-3.5 py-2 text-xs font-extrabold transition hover:opacity-90"
-                        style={{
-                          backgroundColor: tokens.primary,
-                          color: tokens.primaryText,
-                        }}
+                        className="rounded-[4px] border px-3 py-1.5 text-[12px] font-medium"
+                        style={{ borderColor: tokens.borderStrong, backgroundColor: tokens.stone, color: tokens.text }}
                       >
-                        Try Again
-                      </button>
-                      <button
-                        type="button"
-                        onClick={handleClosePlayer}
-                        className="rounded-full border px-3.5 py-2 text-xs font-bold transition hover:opacity-90"
-                        style={{
-                          backgroundColor: tokens.surfaceSubtle,
-                          borderColor: tokens.border,
-                          color: tokens.text,
-                        }}
-                      >
-                        Back to Tests
+                        Reattempt
                       </button>
                     </div>
                   </div>
 
                   {downloadNotice && (
                     <div
-                      className="mb-4 rounded-xl border px-3.5 py-2 text-xs font-bold"
+                      className="rounded-[4px] border px-3 py-2 text-[12px] font-medium"
                       style={{
-                        backgroundColor: `${tokens.primary}22`,
-                        borderColor: tokens.accent,
-                        color: tokens.text,
+                        borderColor: tokens.primary,
+                        backgroundColor: tokens.primaryWash,
+                        color: tokens.primaryInk,
                       }}
                     >
                       {downloadNotice}
@@ -2363,173 +1828,78 @@ export default function LiveMocksSection({ initialMode = 'ALL', onStartLiveTest,
                   )}
 
                   {resultSummary && (
-                    <div className="space-y-4">
-                      <div className="grid grid-cols-1 items-center gap-5 md:grid-cols-12">
-                        {/* Left Circular Score Ring */}
-                        <div className="flex justify-center md:col-span-3">
-                          <ScoreProgressRing rawPct={scorePct} tokens={tokens} />
-                        </div>
-
-                        {/* Right KPI Cards */}
-                        <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 md:col-span-9 lg:grid-cols-5">
-                          <div
-                            className="rounded-2xl border p-3.5 text-center"
-                            style={{
-                              background: `linear-gradient(145deg, ${tokens.primary}2A 0%, ${tokens.inputBg} 90%)`,
-                              borderColor: tokens.border,
-                            }}
-                          >
-                            <div className="text-[10px] font-bold uppercase tracking-wider" style={{ color: tokens.muted }}>
-                              Score
-                            </div>
-                            <div className="mt-1 font-mono text-lg font-black" style={{ color: tokens.text }}>
-                              {resultSummary.score}/{resultSummary.maxScore}
-                            </div>
-                          </div>
-                          <div
-                            className="rounded-2xl border p-3.5 text-center"
-                            style={{
-                              backgroundColor: 'rgba(16, 185, 129, 0.14)',
-                              borderColor: 'rgba(16, 185, 129, 0.40)',
-                            }}
-                          >
-                            <div className="text-[10px] font-bold uppercase tracking-wider text-emerald-400">
-                              Correct
-                            </div>
-                            <div className="mt-1 font-mono text-lg font-black" style={{ color: tokens.isDark ? '#6EE7B7' : '#047857' }}>
-                              {resultSummary.correct}
-                            </div>
-                          </div>
-                          <div
-                            className="rounded-2xl border p-3.5 text-center"
-                            style={{
-                              backgroundColor: 'rgba(239, 68, 68, 0.14)',
-                              borderColor: 'rgba(239, 68, 68, 0.40)',
-                            }}
-                          >
-                            <div className="text-[10px] font-bold uppercase tracking-wider text-rose-400">
-                              Wrong
-                            </div>
-                            <div className="mt-1 font-mono text-lg font-black" style={{ color: tokens.isDark ? '#FCA5A5' : '#B91C1C' }}>
-                              {resultSummary.wrong}
-                            </div>
-                          </div>
-                          <div
-                            className="rounded-2xl border p-3.5 text-center"
-                            style={{
-                              backgroundColor: tokens.surfaceSubtle,
-                              borderColor: tokens.border,
-                            }}
-                          >
-                            <div className="text-[10px] font-bold uppercase tracking-wider" style={{ color: tokens.muted }}>
-                              Skipped
-                            </div>
-                            <div className="mt-1 font-mono text-lg font-black" style={{ color: tokens.text }}>
-                              {resultSummary.unattempted}
-                            </div>
-                          </div>
-                          <div
-                            className="col-span-2 rounded-2xl border p-3.5 text-center sm:col-span-1"
-                            style={{
-                              backgroundColor: 'rgba(250, 204, 21, 0.14)',
-                              borderColor: 'rgba(250, 204, 21, 0.40)',
-                            }}
-                          >
-                            <div className="text-[10px] font-bold uppercase tracking-wider" style={{ color: tokens.isDark ? '#FDE047' : '#B45309' }}>
-                              Accuracy
-                            </div>
-                            <div className="mt-1 font-mono text-lg font-black" style={{ color: tokens.isDark ? '#FEF08A' : '#92400E' }}>
-                              {accuracyPct}%
-                            </div>
-                          </div>
-                        </div>
-                      </div>
-
-                      {/* Dynamic Performance Status Banner */}
-                      <div
-                        className="rounded-xl border px-4 py-2.5 text-center text-sm font-extrabold"
-                        style={{
-                          backgroundColor: performanceBanner.bg,
-                          borderColor: performanceBanner.border,
-                          color: performanceBanner.color,
-                        }}
-                      >
-                        {performanceBanner.label}
-                      </div>
-
-                      {/* Subject-wise Performance Bars */}
-                      {subjectBreakdown.length > 0 && (
+                    <div className="grid grid-cols-2 gap-3 sm:grid-cols-5">
+                      {[
+                        { label: 'Score', val: `${resultSummary.score} / ${resultSummary.maxScore}`, color: tokens.primaryInk },
+                        { label: 'Correct', val: resultSummary.correct, color: tokens.success },
+                        { label: 'Wrong', val: resultSummary.wrong, color: tokens.danger },
+                        { label: 'Skipped', val: resultSummary.unattempted, color: tokens.muted },
+                        { label: 'Accuracy', val: `${accuracyPct}%`, color: tokens.text },
+                      ].map((stat) => (
                         <div
-                          className="rounded-2xl border p-4"
-                          style={{
-                            backgroundColor: tokens.inputBg,
-                            borderColor: tokens.border,
-                          }}
+                          key={stat.label}
+                          className="rounded-[4px] border p-3 text-center"
+                          style={{ backgroundColor: tokens.sheet, borderColor: tokens.border }}
                         >
-                          <h4 className="mb-3 text-sm font-extrabold" style={{ color: tokens.text }}>
-                            Subject-wise Performance
-                          </h4>
-                          <div className="space-y-2.5">
-                            {subjectBreakdown.map((sec) => (
-                              <div key={sec.name} className="grid grid-cols-12 items-center gap-3 text-xs">
-                                <span
-                                  className="col-span-5 truncate font-bold sm:col-span-4"
-                                  style={{ color: tokens.muted }}
-                                >
-                                  {sec.name}
-                                </span>
-                                <div className="col-span-5 h-2.5 overflow-hidden rounded-full bg-white/10 sm:col-span-6">
-                                  <div
-                                    className="h-full rounded-full transition-all duration-500"
-                                    style={{
-                                      width: `${sec.pct}%`,
-                                      background: `linear-gradient(90deg, ${tokens.primary} 0%, ${tokens.accent} 100%)`,
-                                    }}
-                                  />
-                                </div>
-                                <span
-                                  className="col-span-2 text-right font-mono font-extrabold"
-                                  style={{ color: tokens.text }}
-                                >
-                                  {sec.pct}% ({sec.correct}/{sec.total})
-                                </span>
-                              </div>
-                            ))}
+                          <div className="np-mono text-[10px] uppercase tracking-wider" style={{ color: tokens.faint }}>
+                            {stat.label}
+                          </div>
+                          <div className="np-serif np-tnum mt-1 text-[21px] font-semibold" style={{ color: stat.color }}>
+                            {stat.val}
                           </div>
                         </div>
-                      )}
+                      ))}
+                    </div>
+                  )}
+
+                  {subjectBreakdown.length > 1 && (
+                    <div className="space-y-2 border-t pt-3" style={{ borderColor: tokens.border }}>
+                      <p className="np-mono text-[10px] uppercase tracking-wider" style={{ color: tokens.faint }}>
+                        Section-wise accuracy
+                      </p>
+                      {subjectBreakdown.map((sec) => (
+                        <div key={sec.name} className="grid grid-cols-12 items-center gap-2 text-[12px]">
+                          <span className="col-span-4 truncate font-medium" style={{ color: tokens.muted }}>
+                            {sec.name}
+                          </span>
+                          <div className="col-span-6 h-2 overflow-hidden rounded-full" style={{ backgroundColor: tokens.stone }}>
+                            <div
+                              className="h-full"
+                              style={{ width: `${sec.pct}%`, backgroundColor: tokens.primary }}
+                            />
+                          </div>
+                          <span className="np-mono np-tnum col-span-2 text-right font-semibold" style={{ color: tokens.text }}>
+                            {sec.pct}%
+                          </span>
+                        </div>
+                      ))}
                     </div>
                   )}
                 </div>
 
-                {/* Review Filters */}
-                <div className="flex flex-wrap items-center gap-2">
+                <div className="flex flex-wrap items-center gap-1.5">
                   {[
                     { id: 'ALL', label: `All (${unlockedQuestions.length})` },
                     { id: 'CORRECT', label: `Correct (${resultSummary?.correct || 0})` },
                     { id: 'WRONG', label: `Wrong (${resultSummary?.wrong || 0})` },
                     { id: 'UNATTEMPTED', label: `Unattempted (${resultSummary?.unattempted || 0})` },
-                  ].map((tab) => {
-                    const active = reviewFilter === tab.id;
-                    return (
-                      <button
-                        key={tab.id}
-                        type="button"
-                        onClick={() => setReviewFilter(tab.id)}
-                        className="rounded-full border px-3.5 py-1.5 text-xs font-bold transition"
-                        style={{
-                          backgroundColor: active ? tokens.primary : tokens.surface,
-                          borderColor: active ? tokens.accent : tokens.border,
-                          color: active ? tokens.primaryText : tokens.muted,
-                        }}
-                      >
-                        {tab.label}
-                      </button>
-                    );
-                  })}
+                  ].map((tab) => (
+                    <button
+                      key={tab.id}
+                      type="button"
+                      onClick={() => setReviewFilter(tab.id)}
+                      className="rounded-[4px] border px-3 py-1 text-[12px] font-medium"
+                      style={{
+                        backgroundColor: reviewFilter === tab.id ? tokens.text : tokens.sheet,
+                        borderColor: reviewFilter === tab.id ? tokens.text : tokens.borderStrong,
+                        color: reviewFilter === tab.id ? tokens.bg : tokens.muted,
+                      }}
+                    >
+                      {tab.label}
+                    </button>
+                  ))}
                 </div>
 
-                {/* Question Solutions List */}
                 <div className="space-y-3">
                   {filteredReviewItems.map(({ q, idx, key, chosen, outcome }) => {
                     const loc = lang === 'hi' && q.hi?.question ? q.hi : q.en || {};
@@ -2539,89 +1909,73 @@ export default function LiveMocksSection({ initialMode = 'ALL', onStartLiveTest,
                         : q.en?.options || [];
                     const solutionText = loc.solution || q.en?.solution || '';
 
-                    const badgeStyle =
-                      outcome === 'CORRECT'
-                        ? {
-                            backgroundColor: 'rgba(16, 185, 129, 0.18)',
-                            color: tokens.isDark ? '#6EE7B7' : '#047857',
-                          }
-                        : outcome === 'WRONG'
-                        ? {
-                            backgroundColor: 'rgba(239, 68, 68, 0.18)',
-                            color: tokens.isDark ? '#FCA5A5' : '#B91C1C',
-                          }
-                        : {
-                            backgroundColor: tokens.surfaceSubtle,
-                            color: tokens.muted,
-                          };
-
                     return (
                       <div
                         key={key}
-                        className="space-y-3 rounded-2xl border p-4 backdrop-blur-xl sm:p-5"
-                        style={{
-                          backgroundColor: tokens.surface,
-                          borderColor: tokens.border,
-                        }}
+                        className="space-y-2.5 rounded-[5px] border p-4"
+                        style={{ backgroundColor: tokens.bg, borderColor: tokens.border }}
                       >
-                        <div className="flex flex-wrap items-center justify-between gap-2">
-                          <span className="font-mono text-xs font-bold" style={{ color: tokens.accent }}>
-                            Q.{idx + 1} • {q.section || 'General'}
-                          </span>
-                          <span className="rounded-full px-2.5 py-0.5 text-[10px] font-extrabold uppercase" style={badgeStyle}>
+                        <div className="np-mono flex items-center justify-between text-[11px]">
+                          <span style={{ color: tokens.faint }}>Q.{idx + 1} &middot; {q.section || 'General'}</span>
+                          <span
+                            className="font-semibold uppercase"
+                            style={{
+                              color:
+                                outcome === 'CORRECT'
+                                  ? tokens.success
+                                  : outcome === 'WRONG'
+                                  ? tokens.danger
+                                  : tokens.faint,
+                            }}
+                          >
                             {outcome}
                           </span>
                         </div>
-
-                        <div className="text-sm font-semibold leading-relaxed" style={{ color: tokens.text }}>
+                        <div className="text-[13.5px] font-medium" style={{ color: tokens.text }}>
                           <MathText text={loc.question || q.en?.question || ''} katexReady={katexReady} />
                         </div>
-
                         <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
                           {opts.map((opt) => {
                             const isCorrectOpt = opt.id === q.correctOptionId;
                             const isUserWrong = chosen === opt.id && !isCorrectOpt;
-                            const optStyle = isCorrectOpt
-                              ? {
-                                  backgroundColor: 'rgba(16, 185, 129, 0.18)',
-                                  borderColor: '#10B981',
-                                  color: tokens.isDark ? '#A7F3D0' : '#065F46',
-                                }
-                              : isUserWrong
-                              ? {
-                                  backgroundColor: 'rgba(239, 68, 68, 0.18)',
-                                  borderColor: '#EF4444',
-                                  color: tokens.isDark ? '#FECACA' : '#991B1B',
-                                }
-                              : {
-                                  backgroundColor: tokens.inputBg,
-                                  borderColor: tokens.border,
-                                  color: tokens.muted,
-                                };
-
                             return (
                               <div
                                 key={opt.id}
-                                className="flex items-start gap-2 rounded-xl border p-2.5 text-xs font-semibold"
-                                style={optStyle}
+                                className="flex items-start gap-2 rounded-[4px] border p-2 text-[12.5px]"
+                                style={{
+                                  borderColor: isCorrectOpt
+                                    ? tokens.success
+                                    : isUserWrong
+                                    ? tokens.danger
+                                    : tokens.border,
+                                  backgroundColor: isCorrectOpt
+                                    ? tokens.successWash
+                                    : isUserWrong
+                                    ? tokens.dangerWash
+                                    : tokens.sheet,
+                                  color: isCorrectOpt
+                                    ? tokens.success
+                                    : isUserWrong
+                                    ? tokens.danger
+                                    : tokens.muted,
+                                }}
                               >
-                                <span className="font-mono font-black">({opt.id})</span>
+                                <span className="np-mono font-semibold">({opt.id})</span>
                                 <MathText text={opt.text} katexReady={katexReady} />
                               </div>
                             );
                           })}
                         </div>
-
                         {solutionText && (
                           <div
-                            className="rounded-xl border p-3 text-xs leading-relaxed"
+                            className="rounded-[4px] border p-2.5 text-[12px]"
                             style={{
-                              backgroundColor: 'rgba(245, 158, 11, 0.12)',
-                              borderColor: 'rgba(245, 158, 11, 0.35)',
-                              color: tokens.isDark ? '#FDE68A' : '#78350F',
+                              borderColor: tokens.amber,
+                              backgroundColor: tokens.amberWash,
+                              color: tokens.text,
                             }}
                           >
-                            <span className="font-extrabold">Solution: </span>
+                            <strong>Solution: </strong>
                             <MathText text={solutionText} katexReady={katexReady} />
                           </div>
                         )}
@@ -2630,129 +1984,104 @@ export default function LiveMocksSection({ initialMode = 'ALL', onStartLiveTest,
                   })}
                 </div>
               </div>
-            </div>
-          )}
+            )}
 
-          {/* Submit Confirmation Glass Modal */}
-          {showSubmitConfirm && (
-            <div className="fixed inset-0 z-[110] flex items-center justify-center bg-black/70 p-4 backdrop-blur-sm">
+            {/* Submit Confirmation */}
+            {showSubmitConfirm && (
               <div
-                className="w-full max-w-sm space-y-4 rounded-2xl border p-5"
-                style={{
-                  backgroundColor: tokens.surfaceSolid,
-                  borderColor: tokens.border,
-                  boxShadow: tokens.shadow,
-                }}
+                className="fixed inset-0 z-50 flex items-center justify-center p-4"
+                style={{ backgroundColor: 'rgba(26, 25, 22, 0.6)' }}
               >
-                <h4 className="text-lg font-extrabold" style={{ color: tokens.text }}>
-                  End &amp; Submit Mock Test?
-                </h4>
-                <div className="grid grid-cols-3 gap-2 text-center text-xs font-bold">
-                  <div
-                    className="rounded-xl border p-2.5"
-                    style={{
-                      backgroundColor: 'rgba(16, 185, 129, 0.16)',
-                      borderColor: 'rgba(16, 185, 129, 0.4)',
-                      color: tokens.isDark ? '#6EE7B7' : '#047857',
-                    }}
-                  >
-                    <div className="font-mono text-base font-black">{Object.keys(answers).length}</div>
-                    <div>Answered</div>
-                  </div>
-                  <div
-                    className="rounded-xl border p-2.5"
-                    style={{
-                      backgroundColor: 'rgba(250, 204, 21, 0.16)',
-                      borderColor: 'rgba(250, 204, 21, 0.4)',
-                      color: tokens.isDark ? '#FDE047' : '#A16207',
-                    }}
-                  >
-                    <div className="font-mono text-base font-black">
-                      {paletteCounts.review + paletteCounts.answeredReview}
+                <div
+                  className="w-full max-w-sm space-y-4 rounded-[6px] border p-5"
+                  style={{
+                    backgroundColor: tokens.sheet,
+                    borderColor: tokens.borderStrong,
+                    boxShadow: tokens.shadow,
+                  }}
+                >
+                  <h4 className="np-serif text-[20px] font-medium" style={{ color: tokens.text }}>
+                    Submit Mock Test?
+                  </h4>
+                  <div className="grid grid-cols-3 gap-2 text-center text-[11.5px]">
+                    <div className="rounded-[4px] border p-2" style={{ borderColor: tokens.success, backgroundColor: tokens.successWash, color: tokens.success }}>
+                      <div className="np-mono text-[16px] font-semibold">{Object.keys(answers).length}</div>
+                      <div>Answered</div>
                     </div>
-                    <div>Marked</div>
-                  </div>
-                  <div
-                    className="rounded-xl border p-2.5"
-                    style={{
-                      backgroundColor: tokens.surfaceSubtle,
-                      borderColor: tokens.border,
-                      color: tokens.muted,
-                    }}
-                  >
-                    <div className="font-mono text-base font-black">
-                      {Math.max(0, questions.length - Object.keys(answers).length)}
+                    <div className="rounded-[4px] border p-2" style={{ borderColor: tokens.amber, backgroundColor: tokens.amberWash, color: tokens.amber }}>
+                      <div className="np-mono text-[16px] font-semibold">{paletteCounts.review + paletteCounts.answeredReview}</div>
+                      <div>Marked</div>
                     </div>
-                    <div>Remaining</div>
+                    <div className="rounded-[4px] border p-2" style={{ borderColor: tokens.borderStrong, backgroundColor: tokens.stone, color: tokens.text }}>
+                      <div className="np-mono text-[16px] font-semibold">{Math.max(0, questions.length - Object.keys(answers).length)}</div>
+                      <div>Left</div>
+                    </div>
                   </div>
-                </div>
-                <div className="flex justify-end gap-2">
-                  <button
-                    type="button"
-                    onClick={() => setShowSubmitConfirm(false)}
-                    className="rounded-xl border px-3.5 py-2 text-xs font-bold"
-                    style={{
-                      backgroundColor: tokens.surfaceSubtle,
-                      borderColor: tokens.border,
-                      color: tokens.text,
-                    }}
-                  >
-                    Continue Test
-                  </button>
-                  <button
-                    type="button"
-                    disabled={submitting}
-                    onClick={submitCurrentAttempt}
-                    className="rounded-xl bg-emerald-600 px-4 py-2 text-xs font-extrabold text-white transition hover:bg-emerald-700 disabled:opacity-60"
-                  >
-                    {submitting ? 'Submitting...' : 'Confirm Submit'}
-                  </button>
+                  <div className="flex justify-end gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setShowSubmitConfirm(false)}
+                      className="rounded-[4px] border px-3.5 py-2 text-[12px] font-medium"
+                      style={{ borderColor: tokens.borderStrong, color: tokens.text }}
+                    >
+                      Continue Test
+                    </button>
+                    <button
+                      type="button"
+                      disabled={submitting}
+                      onClick={submitCurrentAttempt}
+                      className="rounded-[4px] px-4 py-2 text-[12px] font-medium text-white disabled:opacity-60"
+                      style={{ backgroundColor: tokens.successSolid }}
+                    >
+                      {submitting ? 'Submitting...' : 'Confirm Submit'}
+                    </button>
+                  </div>
                 </div>
               </div>
-            </div>
-          )}
+            )}
 
-          {/* Exit Confirmation Glass Modal */}
-          {showExitConfirm && (
-            <div className="fixed inset-0 z-[110] flex items-center justify-center bg-black/70 p-4 backdrop-blur-sm">
+            {/* Exit Confirmation */}
+            {showExitConfirm && (
               <div
-                className="w-full max-w-sm space-y-4 rounded-2xl border p-5"
-                style={{
-                  backgroundColor: tokens.surfaceSolid,
-                  borderColor: tokens.border,
-                  boxShadow: tokens.shadow,
-                }}
+                className="fixed inset-0 z-50 flex items-center justify-center p-4"
+                style={{ backgroundColor: 'rgba(26, 25, 22, 0.6)' }}
               >
-                <h4 className="text-lg font-extrabold" style={{ color: tokens.text }}>
-                  Exit Mock Test?
-                </h4>
-                <p className="text-xs leading-relaxed" style={{ color: tokens.muted }}>
-                  Your current test session will close. Submit instead if you want your final scorecard and solutions.
-                </p>
-                <div className="flex justify-end gap-2">
-                  <button
-                    type="button"
-                    onClick={() => setShowExitConfirm(false)}
-                    className="rounded-xl border px-3.5 py-2 text-xs font-bold"
-                    style={{
-                      backgroundColor: tokens.surfaceSubtle,
-                      borderColor: tokens.border,
-                      color: tokens.text,
-                    }}
-                  >
-                    Stay in Test
-                  </button>
-                  <button
-                    type="button"
-                    onClick={handleClosePlayer}
-                    className="rounded-xl bg-rose-600 px-4 py-2 text-xs font-extrabold text-white transition hover:bg-rose-700"
-                  >
-                    Exit Anyway
-                  </button>
+                <div
+                  className="w-full max-w-sm space-y-4 rounded-[6px] border p-5"
+                  style={{
+                    backgroundColor: tokens.sheet,
+                    borderColor: tokens.borderStrong,
+                    boxShadow: tokens.shadow,
+                  }}
+                >
+                  <h4 className="np-serif text-[20px] font-medium" style={{ color: tokens.text }}>
+                    Exit Mock Test?
+                  </h4>
+                  <p className="text-[12.5px] leading-relaxed" style={{ color: tokens.muted }}>
+                    Your active session will close. Submit instead if you want to generate your scorecard and solutions.
+                  </p>
+                  <div className="flex justify-end gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setShowExitConfirm(false)}
+                      className="rounded-[4px] border px-3.5 py-2 text-[12px] font-medium"
+                      style={{ borderColor: tokens.borderStrong, color: tokens.text }}
+                    >
+                      Stay in Test
+                    </button>
+                    <button
+                      type="button"
+                      onClick={handleClosePlayer}
+                      className="rounded-[4px] px-4 py-2 text-[12px] font-medium text-white"
+                      style={{ backgroundColor: tokens.dangerSolid }}
+                    >
+                      Exit Anyway
+                    </button>
+                  </div>
                 </div>
               </div>
-            </div>
-          )}
+            )}
+          </div>
         </div>
       )}
     </div>
